@@ -1,0 +1,7 @@
+numpy>=1.24
+opencv-python>=4.8
+pyserial>=3.5
+Pillow>=9.0
+
+# 可选：要用 YOLO 检测/分割时再装（体积大，现场不一定要）
+# ultralytics>=8.2

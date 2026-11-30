@@ -1,0 +1,26 @@
+{
+  "lock_time_s": 0.15,
+  "settle_time_s": 5.017,
+  "rms_err_deg": 1.869,
+  "max_err_deg": 5.613,
+  "reacquire_s": 0.467,
+  "lost_during_occlusion": true,
+  "id_switches": 0,
+  "proc_ms_mean": 2.78,
+  "proc_ms_p95": 7.38,
+  "states": {
+    "SEARCHING": 2,
+    "TRACKING": 20,
+    "STABLE": 36,
+    "LOCKED": 644,
+    "LOST": 4,
+    "DETECTED": 14
+  },
+  "params": {
+    "kp": 6.0,
+    "kd": 0.06,
+    "ki": 0.0,
+    "lead_ms": 30.0,
+    "ff": 1.0
+  }
+}

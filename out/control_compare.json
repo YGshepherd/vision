@@ -1,0 +1,60 @@
+[
+  {
+    "name": "kp12_too_hot",
+    "lock_time_s": null,
+    "settle_time_s": null,
+    "rms_err_deg": null,
+    "max_err_deg": null,
+    "reacquire_s": null,
+    "lost_during_occlusion": true,
+    "id_switches": 19,
+    "proc_ms_mean": 9.87,
+    "proc_ms_p95": 11.67,
+    "states": {
+      "SEARCHING": 2,
+      "TRACKING": 480,
+      "STABLE": 87,
+      "LOST": 151
+    }
+  },
+  {
+    "name": "kp6_tuned",
+    "lock_time_s": 0.15,
+    "settle_time_s": 5.017,
+    "rms_err_deg": 1.869,
+    "max_err_deg": 5.591,
+    "reacquire_s": 0.467,
+    "lost_during_occlusion": true,
+    "id_switches": 0,
+    "proc_ms_mean": 9.05,
+    "proc_ms_p95": 11.14,
+    "states": {
+      "SEARCHING": 2,
+      "TRACKING": 20,
+      "STABLE": 36,
+      "LOCKED": 644,
+      "LOST": 4,
+      "DETECTED": 14
+    }
+  },
+  {
+    "name": "kp6_with_I",
+    "lock_time_s": 0.15,
+    "settle_time_s": 8.217,
+    "rms_err_deg": 1.821,
+    "max_err_deg": 4.681,
+    "reacquire_s": 0.467,
+    "lost_during_occlusion": true,
+    "id_switches": 3,
+    "proc_ms_mean": 8.7,
+    "proc_ms_p95": 9.93,
+    "states": {
+      "SEARCHING": 2,
+      "TRACKING": 30,
+      "STABLE": 124,
+      "LOCKED": 526,
+      "LOST": 24,
+      "DETECTED": 14
+    }
+  }
+]

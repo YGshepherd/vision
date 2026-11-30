@@ -1,0 +1,244 @@
+"""A4 靶纸检测与纸面坐标标定。
+
+题目要的是：识别 A4 纸四周的黑色胶布边框，取四个角点 P1~P4，
+建立「纸面毫米坐标 ↔ 图像像素」的映射，后续打靶/画图都在这套坐标里算。
+
+坐标系约定（全项目统一）：
+    纸面：原点在纸中心，x 向右，y **向上**，单位 mm。
+          于是「画正弦」就是 y = A·sin(2πt/T)，不用在代码里到处翻符号。
+    图像：u 向右，v 向下（OpenCV 原生）。
+
+四角点顺序统一为：P1=左上, P2=右上, P3=右下, P4=左下（图像里顺时针）。
+题目里的 P1→P2→P3→P4 打靶顺序就是绕纸一圈。
+
+为什么取「内角」而不是「外角」：
+    黑胶布宽 10mm，外角到内角差 10√2≈14mm，超过 10mm 的判定阈值；
+    打在外角会落在胶布上（不是感光纸）。所以标定用内边缘的四个角。
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Dict, Optional, Tuple
+
+import cv2
+import numpy as np
+
+from .config import PaperCfg
+
+
+@dataclass
+class PaperCalib:
+    corners: np.ndarray            # (4,2) 像素坐标，顺序 TL,TR,BR,BL
+    H: np.ndarray                  # 纸面 mm -> 像素
+    Hinv: np.ndarray               # 像素 -> 纸面 mm
+    reproj_err_mm: float = 0.0
+    info: Dict = field(default_factory=dict)
+
+    def to_pixel(self, x_mm: float, y_mm: float) -> Tuple[float, float]:
+        p = self.H @ np.array([x_mm, y_mm, 1.0])
+        return float(p[0] / p[2]), float(p[1] / p[2])
+
+    def to_paper(self, u: float, v: float) -> Tuple[float, float]:
+        p = self.Hinv @ np.array([u, v, 1.0])
+        return float(p[0] / p[2]), float(p[1] / p[2])
+
+    def polygon(self) -> np.ndarray:
+        return self.corners.astype(np.int32).reshape(-1, 1, 2)
+
+
+def paper_corner_mm(cfg: PaperCfg) -> np.ndarray:
+    """四个内角在纸面坐标系里的理论位置（mm，原点纸中心，y 向上）。"""
+    w, h, m = cfg.paper_w_mm / 2.0, cfg.paper_h_mm / 2.0, cfg.border_mm
+    return np.array([
+        [-w + m,  h - m],   # P1 左上
+        [ w - m,  h - m],   # P2 右上
+        [ w - m, -h + m],   # P3 右下
+        [-w + m, -h + m],   # P4 左下
+    ], dtype=np.float64)
+
+
+def order_quad(pts: np.ndarray) -> np.ndarray:
+    """把任意顺序的四个点排成 TL,TR,BR,BL（图像坐标，y 向下）。"""
+    pts = np.asarray(pts, dtype=np.float64).reshape(4, 2)
+    c = pts.mean(axis=0)
+    ang = np.arctan2(pts[:, 1] - c[1], pts[:, 0] - c[0])   # 图像 y 向下 → 顺时针为正
+    pts = pts[np.argsort(ang)]
+    start = int(np.argmin(pts.sum(axis=1)))                # x+y 最小 = 左上
+    return np.roll(pts, -start, axis=0)
+
+
+def _intersect(l1, l2) -> Optional[np.ndarray]:
+    """两条直线（点向式）求交。"""
+    vx1, vy1, x1, y1 = l1
+    vx2, vy2, x2, y2 = l2
+    den = vx1 * vy2 - vy1 * vx2
+    if abs(den) < 1e-9:
+        return None
+    t = ((x2 - x1) * vy2 - (y2 - y1) * vx2) / den
+    return np.array([x1 + t * vx1, y1 + t * vy1], dtype=np.float64)
+
+
+def _refine_quad(cnt: np.ndarray, quad: np.ndarray, band: float = 6.0) -> np.ndarray:
+    """用轮廓点拟合四条边再求交点，把 approxPolyDP 削掉的角补回来。
+
+    approxPolyDP 的角点一定在真实角的内侧（弦切角），2% 周长能差出几十像素；
+    对打靶来说 20px 就是好几毫米，必须修正。
+    """
+    pts = cnt.reshape(-1, 2).astype(np.float64)
+    lines = []
+    for i in range(4):
+        a, b = quad[i], quad[(i + 1) % 4]
+        ab = b - a
+        n = np.linalg.norm(ab)
+        if n < 1e-6:
+            return quad
+        # numpy 2.x 不再支持二维 np.cross，手写叉积
+        cross = ab[0] * (pts[:, 1] - a[1]) - ab[1] * (pts[:, 0] - a[0])
+        dist = np.abs(cross) / n
+        sel = pts[dist < band]
+        if len(sel) < 10:
+            return quad
+        vx, vy, x0, y0 = cv2.fitLine(sel.astype(np.float32), cv2.DIST_L2,
+                                     0, 0.01, 0.01).ravel()
+        lines.append((vx, vy, x0, y0))
+    corners = []
+    for i in range(4):
+        p = _intersect(lines[(i - 1) % 4], lines[i])
+        if p is None:
+            return quad
+        corners.append(p)
+    out = np.array(corners, dtype=np.float64)
+    # 交点跑飞（比如边上有点噪声）就退回原四边形
+    if not np.all(np.isfinite(out)) or cv2.contourArea(out.astype(np.float32)) < \
+            0.8 * cv2.contourArea(quad.astype(np.float32)):
+        return quad
+    return out
+
+
+def _quad_from_contour(cnt: np.ndarray, eps_ratio: float) -> Optional[np.ndarray]:
+    peri = cv2.arcLength(cnt, True)
+    for eps in (eps_ratio, eps_ratio * 2, 0.05):
+        approx = cv2.approxPolyDP(cnt, eps * peri, True)
+        if len(approx) == 4:
+            quad = approx.reshape(4, 2).astype(np.float64)
+            return order_quad(_refine_quad(cnt, order_quad(quad)))
+    rect = cv2.minAreaRect(cnt)
+    if rect[1][0] < 5 or rect[1][1] < 5:
+        return None
+    return cv2.boxPoints(rect).astype(np.float64)
+
+
+def _band_means(gray: np.ndarray, quad: np.ndarray) -> Tuple[float, float]:
+    """内圈（纸面）与外圈（黑胶布）的平均灰度。
+
+    这是判"是不是靶纸"的关键：透视会让长宽比变得不可靠，
+    但"里面亮、外面黑"这个物理事实在任何视角下都成立。
+    """
+    h, w = gray.shape[:2]
+    m = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(m, [quad.astype(np.int32)], 255)
+    inner = cv2.erode(m, np.ones((17, 17), np.uint8))
+    outer = cv2.dilate(m, np.ones((31, 31), np.uint8))
+    ring = cv2.subtract(outer, cv2.dilate(m, np.ones((13, 13), np.uint8)))
+    inside = float(cv2.mean(gray, mask=inner)[0]) if inner.any() else 0.0
+    outside = float(cv2.mean(gray, mask=ring)[0]) if ring.any() else 255.0
+    return inside, outside
+
+
+def detect_paper(frame: np.ndarray, cfg: PaperCfg) -> Tuple[Optional[PaperCalib], Dict]:
+    """检测 A4 黑框，返回标定结果和诊断信息（info 里永远有 reason）。"""
+    info: Dict = {"reason": "", "quad": None, "area_ratio": 0.0}
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    blur = cv2.GaussianBlur(gray, (5, 5), 0)
+
+    _, th = cv2.threshold(blur, cfg.dark_thresh, 255, cv2.THRESH_BINARY_INV)
+    k = max(3, cfg.close_kernel | 1)
+    th = cv2.morphologyEx(th, cv2.MORPH_CLOSE,
+                          cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+
+    contours, hierarchy = cv2.findContours(th, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    if hierarchy is None:
+        info["reason"] = "没找到任何暗区"
+        return None, info
+
+    h, w = frame.shape[:2]
+    frame_area = float(h * w)
+    best = None          # (score, -area, quad, detail)
+    rejected = []
+    for i, cnt in enumerate(contours):
+        if hierarchy[0][i][2] < 0:      # 只关心带内孔的轮廓（黑框是个环）
+            continue
+        child = contours[hierarchy[0][i][2]]
+        area = cv2.contourArea(child)
+        if area < cfg.min_area_ratio * frame_area:
+            continue
+        quad = _quad_from_contour(child, 0.02)
+        if quad is None:
+            continue
+        quad = order_quad(quad)
+        inside, outside = _band_means(gray, quad)
+        score = inside - outside
+        detail = {"inside": round(inside, 1), "outside": round(outside, 1),
+                  "score": round(score, 1), "area_ratio": round(area / frame_area, 3)}
+        if inside < cfg.paper_min_brightness or score < cfg.min_contrast:
+            rejected.append(detail)
+            continue
+        key = (score, -area)
+        if best is None or key > best[0]:
+            best = (key, quad, detail, area)
+
+    if best is None:
+        info["reason"] = "没找到合格的靶纸（要有黑框 + 里面是亮的白纸）"
+        info["rejected"] = rejected[:3]
+        return None, info
+
+    _, quad, detail, area = best
+    info.update(detail)
+    info["reason"] = "ok"
+
+    # 朝向：默认竖放（长边竖直）。纸是自家准备的，摆放方向固定即可。
+    dst_mm = paper_corner_mm(cfg)
+    H = cv2.getPerspectiveTransform(dst_mm.astype(np.float32), quad.astype(np.float32))
+    Hinv = np.linalg.inv(H)
+
+    proj = np.array([PaperCalib(quad, H, Hinv).to_pixel(x, y) for x, y in dst_mm])
+    err = float(np.mean(np.linalg.norm(proj - quad, axis=1)))
+    info["reproj_mm"] = round(err, 3)
+    return PaperCalib(quad, H, Hinv, err, info), info
+
+
+def warp_paper(frame: np.ndarray, calib: PaperCalib, cfg: PaperCfg,
+               px_per_mm: float = 4.0) -> np.ndarray:
+    """把纸面拉正成俯视图（调试、打印坐标用）。"""
+    w = int(round(cfg.paper_w_mm * px_per_mm))
+    h = int(round(cfg.paper_h_mm * px_per_mm))
+    M = cv2.getPerspectiveTransform(
+        paper_corner_mm(cfg).astype(np.float32),
+        np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float32))
+    # 注意：这里角点是内角，所以直接映射到整幅会少一圈；调试够用
+    return cv2.warpPerspective(frame, M, (w, h))
+
+
+def draw_paper_debug(frame: np.ndarray, calib: Optional[PaperCalib],
+                     info: Dict, cfg: PaperCfg) -> np.ndarray:
+    out = frame.copy()
+    if calib is None:
+        cv2.putText(out, "PAPER: " + info.get("reason", "?"), (10, 24),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2, cv2.LINE_AA)
+        return out
+    cv2.polylines(out, [calib.polygon()], True, (0, 255, 0), 2, cv2.LINE_AA)
+    names = ["P1", "P2", "P3", "P4"]
+    for i, (u, v) in enumerate(calib.corners):
+        cv2.circle(out, (int(u), int(v)), 5, (0, 0, 255), -1, cv2.LINE_AA)
+        cv2.putText(out, names[i], (int(u) + 6, int(v) - 6),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2, cv2.LINE_AA)
+    # 纸面原点（中心）与坐标轴
+    o = calib.to_pixel(0, 0)
+    ax = calib.to_pixel(20, 0)
+    ay = calib.to_pixel(0, 20)
+    cv2.circle(out, (int(o[0]), int(o[1])), 4, (255, 0, 0), -1)
+    cv2.line(out, (int(o[0]), int(o[1])), (int(ax[0]), int(ax[1])), (255, 0, 0), 2)
+    cv2.line(out, (int(o[0]), int(o[1])), (int(ay[0]), int(ay[1])), (0, 0, 255), 2)
+    cv2.putText(out, "reproj %.2f mm" % calib.reproj_err_mm, (10, 24),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 0), 2, cv2.LINE_AA)
+    return out

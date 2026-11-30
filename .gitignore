@@ -1,0 +1,18 @@
+# 虚拟环境 / 离线依赖
+.venv/
+.pydeps/
+tmp/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 运行产物（指标 json 和曲线建议保留，视频/动图太大不提交）
+out/*.mp4
+out/*.gif
+out/cam_*.jpg
+
+# 编辑器
+.idea/
+*.swp
