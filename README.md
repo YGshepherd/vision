@@ -77,6 +77,17 @@ run.cmd scripts\tune_color.py                       # 拖滑块，按 s 写回�
 run.cmd scripts\calibrate_color.py --camera --color RED
 ```
 
+支持的颜色：`RED` / `GREEN` / `BLUE` / `YELLOW`（只放赛题会用到的目标颜色）。
+
+> **靶纸黑框不走颜色检测**。黑胶布在光照下不是"纯黑"，色相/饱和度都没有意义，
+> 用 HSV 阈值反而飘。黑框走 `vision/paper.py` 的**灰度检测**：二值化找"暗色闭环"，
+> 再用两条硬约束确认真是靶纸——
+> ① 内框长宽比必须是 A4 比例（190:277，横放取倒数，容差 18%）；
+> ② 框内必须亮、框上（10 mm 胶布）必须暗，且对比度 ≥ 25。
+> 窗口打开方式：`run.cmd scripts\run_camera.py --paper`。
+>
+> 回归测试（4 个场景，含赛规 1.5 m 尺度）：`run.cmd scripts\test_paper.py`
+
 ### 用笔记本内置摄像头（外接坏了/没带）
 
 ```powershell
@@ -90,6 +101,9 @@ run.cmd scripts\run_camera.py --index 0 --width 640 --height 480
 
 ```powershell
 run.cmd scripts\run_camera.py                       # 默认开预览窗口
+run.cmd scripts\run_camera.py --color RED          # 只跟踪红色（默认 RED）
+run.cmd scripts\run_camera.py --paper              # 靶纸黑框模式：标出 P1~P4
+run.cmd scripts\run_camera.py --color ""            # 不限颜色，看到什么都跟
 run.cmd scripts\run_camera.py --duration 10         # 跑 10 秒自动退出
 run.cmd scripts\run_camera.py --record out\a.mp4    # 把叠加画面录下来
 run.cmd scripts\run_camera.py --no-show             # 无显示器/远程时关窗口
@@ -168,8 +182,13 @@ vision/            视觉库（可直接 import，也可拆进 ROS2 节点）
   calib.py         内参 / 激光同轴偏差 / 网格补偿
   laser.py         激光光斑检测
   preview.py       实时预览窗口（叠加纸面/光斑/状态）
+  wifi.py          ESP32-S3 中转：MJPEG 收流 + UDP 下发/回传
 sim/               仿真：场景渲染 + 云台模型（无硬件验证）
-scripts/           自检、仿真、摄像头、标定、任务
+firmware/          下位机侧代码
+  protocol_parser.c        STM32 解析 `$V` 示例
+  esp32s3_bridge/          ESP32-S3 WiFi↔UART 中转固件（ESP-IDF 工程）
+docs/              对接文档、ESP32-S3 接线说明、手册生成脚本
+scripts/           自检、仿真、摄像头、标定、任务、网络、模拟板
 config/            default.json（全部参数）、calib.json（标定产物）
 out/               指标、曲线、视频、动图、样张
 ```
@@ -182,7 +201,9 @@ out/               指标、曲线、视频、动图、样张
 | `camera.flip` | 翻转 | 倒装 `"hv"`，正装 `false` |
 | `camera.exposure` | 锁定曝光 | 用 `tune_exposure.py` 扫，别手猜 |
 | `paper.dark_thresh` | 黑框灰度阈值 | 纸面检测不到就 ±20 试 |
-| `paper.min_contrast` | 纸面与黑框灰度差 | 光太暗导致误检就调大 |
+| `paper.min_contrast` | 纸面与黑胶布的灰度差 | 光太暗导致误检就调大 |
+| `paper.aspect_tol` | A4 长宽比容差 | 斜看角度大导致漏检就调到 0.25 |
+| `paper.min_area_ratio` | 纸面最小占屏比 | 默认 0.008；1.5 m 处实测 3.1% |
 | `stability.preferred_color` | 只跟踪指定颜色 | 赛题说红球就填 `RED` |
 | `detector.conf` | 置信度阈值 | 漏检→降，误检→升 |
 | `color.ranges_hsv` | 颜色阈值 | 必须用 `tune_color.py` 标定 |
@@ -270,6 +291,40 @@ run.cmd scripts\run_mission.py --mode target --record           # 打印 $G 样�
 接线（USB-TTL，3.3V TTL 电平）：`TX→RX`、`RX→TX`、`GND↔GND`，**不要接 5V**，115200 8N1。
 MCU 侧解析示例见 `firmware/protocol_parser.c`。
 
+## ESP32-S3 中转（WiFi 无线下发）
+
+摄像头接电脑，电脑做视觉，控制帧经 **WiFi** 发给 ESP32-S3，再由它转成 **UART** 给 STM32F407：
+
+```
+摄像头 → 电脑(视觉) ──WiFi/UDP──> ESP32-S3 ──UART2──> STM32F407
+                    <──$S 回传──
+```
+
+固件在 `firmware/esp32s3_bridge/`（标准 ESP-IDF 工程），接线和联调细节见
+[docs/ESP32S3-中转接线.md](docs/ESP32S3-中转接线.md)。
+
+```powershell
+# 电脑连上 ESP32 的热点 CAR-VISION / 12345678（IP 192.168.4.1）
+run.cmd scripts\run_camera.py --net 192.168.4.1                 # $V 50 Hz
+run.cmd scripts\run_mission.py --mode target --net 192.168.4.1  # $G 100 Hz
+```
+
+| 端口 | 方向 | 内容 |
+|---|---|---|
+| 5001 | 电脑 → 板 | `$V` |
+| 5002 | 电脑 → 板 | `$G` |
+| 5003 | 板 → 电脑 | `$S` |
+
+**没有硬件也能测**：`run.cmd scripts\mock_esp32.py` 是软件模拟板，
+再跑 `run_mission.py --mode target --net 127.0.0.1` 即可端到端验证。
+
+> 为什么摄像头不接 ESP32：这块板子的 USB1/USB2 只有供电没有数据线，
+> 且 ESP32-S3 的 USB 主机不支持等时传输，多数 UVC 摄像头本来也跑不起来。
+> 走中转只传控制帧，数据量 4.5 kB/s，比传视频稳得多。
+
+> ⚠️ 串口线要接 **UART2（丝印 18/19）**，不要接 UART0（36/37）——
+> 板载 CH340 就挂在 UART0 上，两边 TX 会对着打。
+
 ## 换成 YOLO
 
 ```json
@@ -307,5 +362,7 @@ RK3399 比笔记本慢 3~5 倍，720P 大概率到不了 30 fps，建议先按 6
 | 外接相机只有 10 fps | DSHOW 按 YUY2 协商带宽不够 | `camera.backend` 改成 `"msmf"` |
 | 画面上下颠倒 | 摄像头倒装 | `camera.flip` 改 `"hv"` |
 | 颜色时判得出时判不出 | 自动曝光在漂 | `tune_exposure.py` 锁曝光 |
+| 靶纸 1.5 m 外检不出 | 面积阈值 3% 而真实只占 2.9%，且胶布采样用了固定像素 | 已按赛规修正：`min_area_ratio` 0.008、采样带按 10 mm 胶布换算 |
+| 平板/窗框被当成靶纸 | 只判了"里面有亮外面黑" | 加了 A4 长宽比硬约束（0.686 / 1.458，容差 18%） |
 | `imshow` 报错/没窗口 | 加载到了 `.pydeps` 里的 headless OpenCV | 新脚本必须**先 `import cv2`**，再 `sys.path.insert(.pydeps)` |
 | 摄像头打不开 | 被微信/腾讯会议/浏览器占用 | 关掉占用程序再试 |

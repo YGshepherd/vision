@@ -175,7 +175,9 @@
     "border_mm": 10.0,
     "dark_thresh": 80,
     "close_kernel": 7,
-    "min_area_ratio": 0.03,
+    "min_area_ratio": 0.008,
+    "max_area_ratio": 0.9,
+    "aspect_tol": 0.18,
     "paper_min_brightness": 110.0,
     "min_contrast": 25.0
   }

@@ -128,21 +128,59 @@ def _quad_from_contour(cnt: np.ndarray, eps_ratio: float) -> Optional[np.ndarray
     return cv2.boxPoints(rect).astype(np.float64)
 
 
-def _band_means(gray: np.ndarray, quad: np.ndarray) -> Tuple[float, float]:
-    """内圈（纸面）与外圈（黑胶布）的平均灰度。
+def _band_means(gray: np.ndarray, quad: np.ndarray,
+                cfg: PaperCfg) -> Tuple[float, float]:
+    """返回 (纸面平均灰度, 黑胶布平均灰度)。
 
     这是判"是不是靶纸"的关键：透视会让长宽比变得不可靠，
-    但"里面亮、外面黑"这个物理事实在任何视角下都成立。
+    但"里面亮、外面一圈黑"这个物理事实在任何视角下都成立。
+
+    采样带宽度**必须按物理尺寸换算**，不能用固定像素：
+    10 mm 胶布在 0.5 m 处有 20 多像素厚，在赛规的 1.5 m 处只有 7 像素。
+    用固定 17/31 像素的核，远距离会把背景当成胶布量，判据就废了。
     """
     h, w = gray.shape[:2]
     m = np.zeros((h, w), np.uint8)
     cv2.fillPoly(m, [quad.astype(np.int32)], 255)
-    inner = cv2.erode(m, np.ones((17, 17), np.uint8))
-    outer = cv2.dilate(m, np.ones((31, 31), np.uint8))
-    ring = cv2.subtract(outer, cv2.dilate(m, np.ones((13, 13), np.uint8)))
+
+    d = lambda a, b: float(np.linalg.norm(quad[a] - quad[b]))
+    w_px = 0.5 * (d(0, 1) + d(3, 2))
+    h_px = 0.5 * (d(1, 2) + d(0, 3))
+    inner_w_mm = max(1.0, cfg.paper_w_mm - 2.0 * cfg.border_mm)
+    inner_h_mm = max(1.0, cfg.paper_h_mm - 2.0 * cfg.border_mm)
+    px_per_mm = min(w_px / inner_w_mm, h_px / inner_h_mm)
+    tape_px = max(2.0, cfg.border_mm * px_per_mm)
+
+    k_in = max(2, int(round(0.30 * tape_px)))          # 避开纸与胶布的交界
+    k_out = max(k_in + 2, int(round(0.85 * tape_px)))  # 不越出胶布外沿
+    ki, ko = 2 * k_in + 1, 2 * k_out + 1
+    inner = cv2.erode(m, np.ones((max(3, 2 * k_in + 1),) * 2, np.uint8))
+    ring = cv2.subtract(cv2.dilate(m, np.ones((ko, ko), np.uint8)),
+                        cv2.dilate(m, np.ones((ki, ki), np.uint8)))
     inside = float(cv2.mean(gray, mask=inner)[0]) if inner.any() else 0.0
-    outside = float(cv2.mean(gray, mask=ring)[0]) if ring.any() else 255.0
-    return inside, outside
+    tape = float(cv2.mean(gray, mask=ring)[0]) if ring.any() else 255.0
+    return inside, tape
+
+
+def _quad_aspect(quad: np.ndarray) -> float:
+    """四边形长宽比（用对边平均值，抗透视）。顺序 TL,TR,BR,BL。"""
+    d = lambda a, b: float(np.linalg.norm(quad[a] - quad[b]))
+    w = 0.5 * (d(0, 1) + d(3, 2))
+    h = 0.5 * (d(1, 2) + d(0, 3))
+    return w / max(h, 1e-6)
+
+
+def _aspect_ok(aspect: float, cfg: PaperCfg) -> bool:
+    """长宽比要对得上「内框」而不是整张纸。
+
+    检测用的 quad 是黑胶布的内边界，所以基准是
+    (210-2×10) : (297-2×10) = 190:277 ≈ 0.686，横放取倒数 1.458。
+    """
+    iw = max(1.0, cfg.paper_w_mm - 2.0 * cfg.border_mm)
+    ih = max(1.0, cfg.paper_h_mm - 2.0 * cfg.border_mm)
+    r = iw / ih
+    tol = max(0.02, cfg.aspect_tol)
+    return any(abs(aspect - t) <= tol * t for t in (r, 1.0 / r))
 
 
 def detect_paper(frame: np.ndarray, cfg: PaperCfg) -> Tuple[Optional[PaperCalib], Dict]:
@@ -172,15 +210,25 @@ def detect_paper(frame: np.ndarray, cfg: PaperCfg) -> Tuple[Optional[PaperCalib]
         area = cv2.contourArea(child)
         if area < cfg.min_area_ratio * frame_area:
             continue
+        if area > cfg.max_area_ratio * frame_area:
+            continue
         quad = _quad_from_contour(child, 0.02)
         if quad is None:
             continue
         quad = order_quad(quad)
-        inside, outside = _band_means(gray, quad)
-        score = inside - outside
-        detail = {"inside": round(inside, 1), "outside": round(outside, 1),
-                  "score": round(score, 1), "area_ratio": round(area / frame_area, 3)}
+        aspect = _quad_aspect(quad)
+        inside, tape = _band_means(gray, quad, cfg)
+        score = inside - tape
+        detail = {"inside": round(inside, 1), "tape": round(tape, 1),
+                  "score": round(score, 1), "area_ratio": round(area / frame_area, 3),
+                  "aspect": round(aspect, 3)}
+        # A4 的长宽比是硬约束：平板、窗户、桌面这些都不是 0.707/1.414
+        if not _aspect_ok(aspect, cfg):
+            detail["reject"] = "长宽比 %.2f 不像 A4" % aspect
+            rejected.append(detail)
+            continue
         if inside < cfg.paper_min_brightness or score < cfg.min_contrast:
+            detail["reject"] = "里面不够亮/对比度不够"
             rejected.append(detail)
             continue
         key = (score, -area)

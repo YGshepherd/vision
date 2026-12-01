@@ -17,6 +17,10 @@ out/expo_*.jpg
 out/snap_*.jpg
 out/external_cam*.jpg
 out/after_lock.jpg
+out/tune_preview.jpg
+out/paper_far*.jpg
+out/mock.log
+out/mock.err
 
 # 编辑器
 .idea/

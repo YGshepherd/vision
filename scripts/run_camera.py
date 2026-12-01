@@ -21,6 +21,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 
 from vision import Config, VisionPipeline, open_camera, read_frame  # noqa: E402
+from vision.paper import detect_paper, draw_paper_debug  # noqa: E402
 from vision.pipeline import apply_flip  # noqa: E402
 from vision import overlay                                          # noqa: E402
 from vision.protocol import SerialLink                              # noqa: E402
@@ -44,6 +45,13 @@ def main() -> int:
                     help="锁定曝光值（越小越暗），例如 --exposure -5；画面过曝时用")
     ap.add_argument("--auto-exposure", action="store_true", help="强制恢复自动曝光")
     ap.add_argument("--no-show", action="store_true")
+    ap.add_argument("--color", default=None,
+                    help="只跟踪指定颜色，如 RED / GREEN；空字符串表示不限")
+    ap.add_argument("--net", default=None,
+                    help="ESP32-S3 中转板 IP（如 192.168.4.1），走 WiFi UDP 下发")
+    ap.add_argument("--net-port", type=int, default=5001, help="$V 目标端口（默认 5001）")
+    ap.add_argument("--paper", action="store_true",
+                    help="靶纸黑框模式：识别 A4 黑胶布边框并标出 P1~P4（校赛 A 题）")
     ap.add_argument("--duration", type=float, default=0.0, help="秒，0 表示一直跑")
     args = ap.parse_args()
 
@@ -62,10 +70,21 @@ def main() -> int:
     elif args.exposure is not None:
         cfg.camera.lock_exposure = True
         cfg.camera.exposure = args.exposure
+    if args.color is not None:
+        cfg.stability.preferred_color = args.color.strip().upper()
+    if not args.paper:
+        print("只跟踪颜色：%s" % (cfg.stability.preferred_color or "不限"))
 
     link = None
     echo_path = None
-    if args.serial_echo or args.serial_log:
+    if args.net:
+        # 走 ESP32-S3 中转：电脑 --WiFi/UDP--> ESP32 --UART--> STM32
+        from vision.wifi import UdpLink
+        link = UdpLink(args.net, args.net_port)
+        ok = link.open()
+        print("网络下发 -> %s:%d (%s)" % (args.net, args.net_port,
+                                         "就绪" if ok else "失败：" + link.error))
+    elif args.serial_echo or args.serial_log:
         # 不接硬件也能看协议：把要发的帧原样打出来 / 写文件
         from vision.protocol import encode
         class EchoLink:
@@ -105,7 +124,10 @@ def main() -> int:
     print("摄像头 %dx%d @ %.0ffps" % (w, h, cap.get(cv2.CAP_PROP_FPS)))
 
     pipe = VisionPipeline(cfg, serial_link=link)
+    paper_cfg = cfg.paper if args.paper else None
+    last_info = {}
     writer = None
+    fps_total = 0
     t_start = time.time()
     fps_t, fps_n = time.time(), 0
     try:
@@ -115,14 +137,33 @@ def main() -> int:
                 continue
             if cfg.camera.flip:
                 frame = apply_flip(frame, cfg.camera.flip)
-            res = pipe.step(frame)
-            vis = overlay.draw_result(frame, res,
-                                      "yaw %+.0f dps  pitch %+.0f" % (res.cmd.yaw_rate, res.cmd.pitch_rate))
+            if paper_cfg is not None:
+                # 靶纸黑框模式：走灰度检测，不走颜色跟踪
+                calib, last_info = detect_paper(frame, paper_cfg)
+                vis = draw_paper_debug(frame, calib, last_info, paper_cfg)
+                res = None
+            else:
+                res = pipe.step(frame)
+                vis = overlay.draw_result(frame, res,
+                                          "yaw %+.0f dps  pitch %+.0f" % (res.cmd.yaw_rate, res.cmd.pitch_rate))
             fps_n += 1
+            fps_total += 1
             if time.time() - fps_t >= 1.0:
-                print("fps=%.1f proc=%.1fms state=%s id=%s reason=%s" % (
-                    fps_n / (time.time() - fps_t), res.proc_ms, res.status.state.value,
-                    res.status.primary_id, res.status.reason))
+                if paper_cfg is not None:
+                    if last_info.get("reason") == "ok":
+                        print("fps=%.1f 检出靶纸 面积 %.1f%% 长宽比 %.3f 重投影 %.2fmm"
+                              % (fps_n / (time.time() - fps_t),
+                                 100.0 * last_info.get("area_ratio", 0.0),
+                                 last_info.get("aspect", 0.0),
+                                 last_info.get("reproj_mm", 0.0)))
+                    else:
+                        print("fps=%.1f 未检出靶纸：%s"
+                              % (fps_n / (time.time() - fps_t),
+                                 last_info.get("reason", "?")))
+                else:
+                    print("fps=%.1f proc=%.1fms state=%s id=%s reason=%s" % (
+                        fps_n / (time.time() - fps_t), res.proc_ms, res.status.state.value,
+                        res.status.primary_id, res.status.reason))
                 fps_t, fps_n = time.time(), 0
 
             if args.record:
@@ -163,9 +204,12 @@ def main() -> int:
             cv2.destroyAllWindows()
         except cv2.error:
             pass
-    stats = pipe.latency.stats()
-    print("平均 %.2fms  p95 %.2fms  最大 %.2fms  帧数 %d" % (
-        stats["mean"], stats["p95"], stats["max"], pipe.seq))
+    if paper_cfg is not None:
+        print("靶纸黑框模式：共处理 %d 帧" % fps_total)
+    else:
+        stats = pipe.latency.stats()
+        print("平均 %.2fms  p95 %.2fms  最大 %.2fms  帧数 %d" % (
+            stats["mean"], stats["p95"], stats["max"], pipe.seq))
     return 0
 
 
