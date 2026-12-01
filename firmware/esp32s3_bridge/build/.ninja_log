@@ -1,0 +1,9 @@
+# ninja log v6
+131	181	8178305599134432	project_elf_src_esp32s3.c	1305cc99f38fa5ac
+131	181	8178305599134432	C:/Users/Levi/Desktop/视觉学习/firmware/esp32s3_bridge/build/project_elf_src_esp32s3.c	1305cc99f38fa5ac
+91	240	8178305599609877	esp-idf/esp_system/ld/memory.ld	e5902140452d4c3f
+91	240	8178305599609877	C:/Users/Levi/Desktop/视觉学习/firmware/esp32s3_bridge/build/esp-idf/esp_system/ld/memory.ld	e5902140452d4c3f
+104	249	8178305599809891	esp-idf/esp_system/ld/sections.ld.in	f30d8ef8186b3277
+104	249	8178305599809891	C:/Users/Levi/Desktop/视觉学习/firmware/esp32s3_bridge/build/esp-idf/esp_system/ld/sections.ld.in	f30d8ef8186b3277
+116	805	8178305600610422	partition_table/partition-table.bin	421ec9cd0fb64e76
+116	805	8178305600610422	C:/Users/Levi/Desktop/视觉学习/firmware/esp32s3_bridge/build/partition_table/partition-table.bin	421ec9cd0fb64e76

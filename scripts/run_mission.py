@@ -146,7 +146,8 @@ def main() -> int:
     ap.add_argument("--g-port", type=int, default=5002, help="$G 目标端口（默认 5002）")
     ap.add_argument("--detect", action="store_true", help="用摄像头现场检测靶纸")
     ap.add_argument("--no-show", action="store_true", help="不开预览窗口")
-    ap.add_argument("--index", type=int, default=0)
+    ap.add_argument("--index", type=int, default=None,
+                    help="摄像头编号；默认用配置里的（外接那台），一般不用给")
     ap.add_argument("--config", default=os.path.join(ROOT, "config", "default.json"))
     args = ap.parse_args()
 
@@ -154,8 +155,9 @@ def main() -> int:
     paper = cfg.paper
 
     # ---- 纸面标定 ----
-    if args.detect:
+    if args.index is not None:          # 只在显式指定时才覆盖配置
         cfg.camera.index = args.index
+    if args.detect:
         calib = detect_calib(cfg, show=not args.no_show)
         print("摄像头检测到靶纸：重投影 %.2f mm，quad=%s"
               % (calib.reproj_err_mm, np.round(calib.corners, 1).tolist()))
