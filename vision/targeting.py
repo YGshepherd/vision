@@ -50,15 +50,24 @@ class PaperTargeter:
     """把「纸面坐标」翻译成「云台该转多少度」。"""
 
     def __init__(self, calib: PaperCalib, mount: Mount,
-                 yaw0_deg: float = 0.0, pitch0_deg: float = 0.0):
+                 yaw0_deg: float = 0.0, pitch0_deg: float = 0.0,
+                 calib_file=None):
         self.calib = calib
         self.mount = mount
         # 标定时刻云台的绝对角度（有编码器时直接读；没有就记 0 作基准）
         self.yaw0 = yaw0_deg
         self.pitch0 = pitch0_deg
+        # 相机内参 / 激光同轴偏差 / 网格补偿：有 calib.json 就自动生效
+        self.calib_file = calib_file
+        self.grid = getattr(calib_file, "grid", None)
+        if calib_file is not None:
+            mount.yaw_offset_deg = calib_file.laser.dyaw_deg
+            mount.pitch_offset_deg = calib_file.laser.dpitch_deg
 
     # ---------- 纸面 → 角度 ----------
     def paper_to_angle(self, x_mm: float, y_mm: float) -> Tuple[float, float]:
+        if self.grid is not None and getattr(self.grid, "ready", False):
+            x_mm, y_mm = self.grid.apply(x_mm, y_mm)
         u, v = self.calib.to_pixel(x_mm, y_mm)
         return self.pixel_to_angle(u, v)
 

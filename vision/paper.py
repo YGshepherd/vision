@@ -242,3 +242,26 @@ def draw_paper_debug(frame: np.ndarray, calib: Optional[PaperCalib],
     cv2.putText(out, "reproj %.2f mm" % calib.reproj_err_mm, (10, 24),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 0), 2, cv2.LINE_AA)
     return out
+
+
+def synthetic_paper(width: int = 1280, height: int = 720, scale: float = 0.72,
+                    skew: float = 8.0, shrink: float = 0.04,
+                    cfg: Optional[PaperCfg] = None) -> PaperCalib:
+    """造一张"1.5 m 外、略微斜看"的 A4 标定，用于没有硬件时的仿真与回归测试。
+
+    0.72 px/mm ≈ A4 长边 214 px，对应 1280x720、62° 视场在 1.5 m 处（1 px ≈ 1.4 mm）。
+    skew/shrink 让四边形不是完美矩形——真实标定从来不会那么正，
+    只有四边形带点透视，才能暴露出"以为是对角线其实是长边"这类错误。
+    """
+    if cfg is None:
+        from .config import PaperCfg
+        cfg = PaperCfg()
+    mm = paper_corner_mm(cfg)
+    cx, cy = width / 2.0, height / 2.0
+    px = np.array([[cx + x * scale, cy + y * scale] for x, y in mm], dtype=np.float32)
+    top = px[:, 1] == px[:, 1].max()
+    px[top, 0] += skew
+    px[top, 0] = px[top, 0] * (1.0 - shrink) + cx * shrink
+    H = cv2.getPerspectiveTransform(mm.astype(np.float32), px)
+    return PaperCalib(px.astype(np.float64), H, np.linalg.inv(H), 0.0,
+                      {"reason": "synthetic"})

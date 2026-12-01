@@ -15,10 +15,6 @@
       "type": "debugpy",
       "request": "launch",
       "program": "${workspaceFolder}/scripts/run_camera.py",
-      "args": [
-        "--index",
-        "0"
-      ],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "justMyCode": true
@@ -28,10 +24,6 @@
       "type": "debugpy",
       "request": "launch",
       "program": "${workspaceFolder}/scripts/tune_color.py",
-      "args": [
-        "--index",
-        "0"
-      ],
       "cwd": "${workspaceFolder}",
       "console": "integratedTerminal",
       "justMyCode": true
@@ -69,7 +61,60 @@
       "justMyCode": true
     },
     {
-      "name": "⑦ 调试当前打开的脚本",
+      "name": "⑦ 打靶（仿真，不接硬件）",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/run_mission.py",
+      "args": [
+        "--mode",
+        "target",
+        "--sim"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "⑧ 打靶（摄像头找纸 + 预览）",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/run_mission.py",
+      "args": [
+        "--mode",
+        "target",
+        "--detect"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "⑨ 画圆（仿真）",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/run_mission.py",
+      "args": [
+        "--mode",
+        "circle",
+        "--radius",
+        "80",
+        "--sim"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "⑩ 曝光标定（扫描+预览）",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/tune_exposure.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "⑪ 调试当前打开的脚本",
       "type": "debugpy",
       "request": "launch",
       "program": "${file}",

@@ -51,12 +51,26 @@ class Plan:
         return Waypoint(t, w.x, w.y, w.laser)
 
 
+def _smooth(s: float) -> float:
+    """最小急动度（smoothstep）：两端速度为 0、加速度也连续。
+
+    用线性插值走点会让速度在起点/终点突变，加速度是无穷大——
+    直驱俯仰轴最怕这个，实测会把该点的落点甩出去 10 mm 以上。
+    """
+    s = min(1.0, max(0.0, s))
+    return s * s * (3.0 - 2.0 * s)
+
+
 def target_points(corners_mm: np.ndarray, dwell_s: float = 0.25,
-                  travel_s: float = 0.35, inset_mm: float = 8.0) -> Plan:
+                  travel_s: float = 0.35, inset_mm: float = 8.0,
+                  settle_s: float = 0.12, rate_hz: float = 200.0) -> Plan:
     """四点打靶：P1→P2→P3→P4，每点停留 dwell_s，激光只在停留段点亮。
 
     向内缩 inset_mm：光斑直径最大 5mm，打在内角容易一半压在胶布上，
     往里让 8mm 仍在 10mm 判定圆内，且完全落在感光纸上。
+
+    settle_s：到位后先等一小会儿再点激光。云台是"指令到位"不是"物理到位"，
+    编码器闭环还要几十毫秒才真正停稳；不等就点，光斑会从几个毫米外滑进判定圈。
     """
     pts = np.asarray(corners_mm, dtype=np.float64)
     c = pts.mean(axis=0)
@@ -66,55 +80,72 @@ def target_points(corners_mm: np.ndarray, dwell_s: float = 0.25,
 
     wps: List[Waypoint] = []
     t = 0.0
+    cur = None
     for i, (x, y) in enumerate(pts_in):
-        if i > 0:
-            wps.append(Waypoint(t, x, y, False))     # 移过去，激光关
+        if i > 0 and cur is not None:
+            n = max(2, int(travel_s * rate_hz))
+            x0, y0 = cur
+            for k in range(1, n + 1):
+                s = k / n
+                e = _smooth(s)
+                wps.append(Waypoint(t + travel_s * s,
+                                    x0 + (x - x0) * e, y0 + (y - y0) * e, False))
             t += travel_s
         wps.append(Waypoint(t, x, y, False))         # 到位
-        t += 0.02
-        wps.append(Waypoint(t, x, y, True))          # 点亮 dwell
+        t += settle_s
+        wps.append(Waypoint(t, x, y, True))          # 稳住了才点亮
         t += dwell_s
-        wps.append(Waypoint(t, x, y, False))         # 灭（停留不足 0.5s，符合规则）
+        wps.append(Waypoint(t, x, y, False))         # 灭（停留 < 0.5s，符合规则）
         t += 0.02
+        cur = (x, y)
     return Plan("targets", wps)
 
 
 def sine_plan(amplitude_mm: float, period_s: float, cycles: int = 2,
-              span_per_period_mm: float = 40.0, rate_hz: float = 200.0) -> Plan:
+              span_per_period_mm: float = 40.0, rate_hz: float = 200.0,
+              lead_in_s: float = 0.0) -> Plan:
     """以纸面中心为原点，画 cycles 个周期的正弦波。
 
     横轴跨度题目没规定，这里每周期 40mm（2 个周期共 80mm，A4 内宽 190mm 放得下）。
     幅值 A 是「波峰到零电平」，所以 y = A·sin(...)，不是 ±A/2。
+
+    lead_in_s：激光关闭的预跑段。云台从静止起步跟不上正弦的初速度，
+    先把前 lead_in_s 秒跑完（不点激光），到达起点时已经匀速，画出来的才是纯正弦。
     """
     if amplitude_mm <= 0 or period_s <= 0:
         raise ValueError("幅值和周期必须为正")
     total = period_s * cycles
     n = max(16, int(total * rate_hz))
+    n_lead = max(0, int(lead_in_s * rate_hz))
     x0 = -span_per_period_mm * cycles / 2.0
     wps: List[Waypoint] = []
-    for i in range(n + 1):
-        t = total * i / n
+    for i in range(-n_lead, n + 1):
+        t = period_s * i / n
         x = x0 + span_per_period_mm * (t / period_s)
         y = amplitude_mm * math.sin(2 * math.pi * t / period_s)
-        wps.append(Waypoint(t, x, y, True))
+        wps.append(Waypoint(t, x, y, i >= 0))
     return Plan("sine", wps)
 
 
 def circle_plan(radius_mm: float, period_s: float = 8.0,
-                rate_hz: float = 200.0, start_deg: float = 90.0) -> Plan:
+                rate_hz: float = 200.0, start_deg: float = 90.0,
+                lead_in_s: float = 0.0) -> Plan:
     """以纸面中心为圆心画闭合圆。
 
     采样包含终点（i=n 时回到起点），保证「从起点开始、回到起点正好画完」。
+    lead_in_s：激光关闭的预跑段，让云台在起点就已经有正确的切向速度。
     """
     if radius_mm <= 0 or period_s <= 0:
         raise ValueError("半径和周期必须为正")
     n = max(24, int(period_s * rate_hz))
+    n_lead = max(0, int(lead_in_s * rate_hz))
     a0 = math.radians(start_deg)
     wps: List[Waypoint] = []
-    for i in range(n + 1):
+    for i in range(-n_lead, n + 1):
         t = period_s * i / n
         ang = a0 + 2 * math.pi * i / n
-        wps.append(Waypoint(t, radius_mm * math.cos(ang), radius_mm * math.sin(ang), True))
+        wps.append(Waypoint(t, radius_mm * math.cos(ang),
+                            radius_mm * math.sin(ang), i >= 0))
     return Plan("circle", wps)
 
 

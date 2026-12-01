@@ -26,9 +26,7 @@
       "type": "shell",
       "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
       "args": [
-        "scripts\\run_camera.py",
-        "--index",
-        "0"
+        "scripts\\run_camera.py"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -45,9 +43,7 @@
       "type": "shell",
       "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
       "args": [
-        "scripts\\tune_color.py",
-        "--index",
-        "0"
+        "scripts\\tune_color.py"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -72,6 +68,50 @@
       "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
       "args": [
         "scripts\\run_sim.py"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "打靶（仿真）",
+      "type": "shell",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "scripts\\run_mission.py",
+        "--mode",
+        "target",
+        "--sim"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "画圆（仿真）",
+      "type": "shell",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "scripts\\run_mission.py",
+        "--mode",
+        "circle",
+        "--radius",
+        "80",
+        "--sim"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "任务层回归（11 项）",
+      "type": "shell",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "scripts\\test_mission.py"
       ],
       "options": {
         "cwd": "${workspaceFolder}"

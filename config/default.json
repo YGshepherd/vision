@@ -1,15 +1,16 @@
 {
   "camera": {
-    "index": 0,
-    "width": 640,
-    "height": 480,
+    "index": 1,
+    "width": 1280,
+    "height": 720,
     "fps": 30,
     "buffer_size": 1,
-    "flip": false,
-    "lock_exposure": false,
-    "exposure": -5.0,
+    "flip": "hv",
+    "lock_exposure": true,
+    "exposure": -9.0,
     "lock_white_balance": false,
-    "wb_temperature": 4600.0
+    "wb_temperature": 4600.0,
+    "backend": "msmf"
   },
   "color": {
     "mode": "fused",

@@ -21,6 +21,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 
 from vision import Config, VisionPipeline, open_camera, read_frame  # noqa: E402
+from vision.pipeline import apply_flip  # noqa: E402
 from vision import overlay                                          # noqa: E402
 from vision.protocol import SerialLink                              # noqa: E402
 
@@ -113,7 +114,7 @@ def main() -> int:
             if not ok or frame is None:
                 continue
             if cfg.camera.flip:
-                frame = cv2.flip(frame, 1)
+                frame = apply_flip(frame, cfg.camera.flip)
             res = pipe.step(frame)
             vis = overlay.draw_result(frame, res,
                                       "yaw %+.0f dps  pitch %+.0f" % (res.cmd.yaw_rate, res.cmd.pitch_rate))

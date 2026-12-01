@@ -13,13 +13,24 @@
   "files.exclude": {
     "**/__pycache__": true,
     "**/*.pyc": true,
-    "**/.pydeps": true
+    "**/.pydeps": true,
+    "**/.venv": true
   },
   "search.exclude": {
     "**/.venv": true,
     "**/.pydeps": true,
     "**/out": true
   },
+  "files.watcherExclude": {
+    "**/.venv/**": true,
+    "**/.pydeps/**": true,
+    "**/__pycache__/**": true,
+    "**/out/**": true,
+    "**/.git/objects/**": true
+  },
+  "git.autorefresh": true,
+  "git.autofetch": false,
+  "git.ignoreLimitWarning": true,
   "terminal.integrated.env.windows": {
     "PYTHONIOENCODING": "utf-8"
   },

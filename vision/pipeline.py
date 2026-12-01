@@ -124,16 +124,54 @@ class VisionPipeline:
         self._last_t = None
 
 
-def camera_backend() -> int:
-    """按平台选后端。
+def apply_flip(frame, flip):
+    """按配置翻转画面。
+
+    摄像头的安装方向千奇百怪：装在云台上倒着、贴着桌面朝上、或者只是想镜像。
+    所以 flip 支持这几种写法：
+        False / "" / "none"     不翻转
+        True  / "h"             水平镜像（沿用老语义，笔记本摄像头最常用）
+        "v"                     上下翻转
+        "hv" / "180"            旋转 180°（倒装摄像头用这个）
+    """
+    import cv2
+
+    if not flip:
+        return frame
+    if flip is True:
+        return cv2.flip(frame, 1)
+    s = str(flip).strip().lower()
+    if s in ("h", "horizontal", "mirror"):
+        return cv2.flip(frame, 1)
+    if s in ("v", "vertical"):
+        return cv2.flip(frame, 0)
+    if s in ("hv", "vh", "180", "rotate180"):
+        return cv2.flip(frame, -1)
+    return frame
+
+
+def camera_backend(cfg=None) -> int:
+    """按平台 + 配置选后端。
 
     注意：CAP_DSHOW 这个常量在 Linux 版 OpenCV 里也存在，
     所以不能靠 hasattr 判断——必须看平台，否则香橙派上会去调 DirectShow 直接失败。
+
+    Windows 上 DSHOW 和 MSMF 差别巨大：同一个外接 USB 相机，
+    DSHOW 跑 720P 只有 10fps（它按 YUY2 协商），MSMF 能给到 30fps。
+    所以 CameraCfg.backend 允许强制指定，auto 时仍走 DSHOW（最稳、兼容性最好）。
     """
     import cv2
     import sys
 
+    name = "auto"
+    if cfg is not None:
+        name = str(getattr(cfg, "backend", "auto") or "auto").lower()
+
     if sys.platform.startswith("win"):
+        if name == "msmf":
+            return getattr(cv2, "CAP_MSMF", cv2.CAP_ANY)
+        if name == "any":
+            return cv2.CAP_ANY
         return getattr(cv2, "CAP_DSHOW", cv2.CAP_ANY)
     if sys.platform.startswith("linux"):
         return getattr(cv2, "CAP_V4L2", cv2.CAP_ANY)
@@ -149,7 +187,7 @@ def open_camera(cfg: Config):
     import cv2
     import sys
 
-    cap = cv2.VideoCapture(cfg.camera.index, camera_backend())
+    cap = cv2.VideoCapture(cfg.camera.index, camera_backend(cfg.camera))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.camera.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.camera.height)
     cap.set(cv2.CAP_PROP_FPS, cfg.camera.fps)

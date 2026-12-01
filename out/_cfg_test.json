@@ -6,6 +6,7 @@
     "fps": 30,
     "buffer_size": 1,
     "flip": false,
+    "backend": "auto",
     "lock_exposure": false,
     "exposure": -5.0,
     "lock_white_balance": false,

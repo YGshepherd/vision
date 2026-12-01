@@ -18,7 +18,11 @@ class CameraCfg:
     height: int = 480
     fps: int = 30
     buffer_size: int = 1          # 越小延迟越低，但更容易丢帧
-    flip: bool = False
+    flip: Any = False             # 翻转：False/True(左右镜像)/"v"(上下)/"hv"(转 180°)
+    # Windows 上同一个摄像头换后端，帧率能差 3 倍：
+    # 外接 USB 相机在 DSHOW 下 720P 只有 10fps，换 MSMF 就是 30fps。
+    # auto = 跟随平台默认（Windows 用 DSHOW）；dshow/msmf/any 强制指定。
+    backend: str = "auto"
     # 比赛现场（固定光照）务必锁死曝光/白平衡；用笔记本摄像头调试时先别锁，
     # Windows 上 CAP_PROP_EXPOSURE 是 log2 秒，随手填个 -6 画面就黑成一片。
     lock_exposure: bool = False

@@ -12,6 +12,11 @@ __pycache__/
 out/*.mp4
 out/*.gif
 out/cam_*.jpg
+# 调参产生的样张：每次扫曝光/打点都会新增，不该进版本库
+out/expo_*.jpg
+out/snap_*.jpg
+out/external_cam*.jpg
+out/after_lock.jpg
 
 # 编辑器
 .idea/

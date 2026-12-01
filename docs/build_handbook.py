@@ -13,7 +13,8 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "docs")
+# 学习资料放在工程外面，和代码彻底分开
+OUT = os.path.join(os.path.dirname(ROOT), "视觉学习资料")
 IMG = os.path.join(ROOT, "out")
 
 BODY_EA = "微软雅黑"
