@@ -202,6 +202,14 @@ def open_camera(cfg: Config):
     if cfg.camera.lock_white_balance:
         cap.set(cv2.CAP_PROP_AUTO_WB, 0)
         cap.set(cv2.CAP_PROP_WB_TEMPERATURE, cfg.camera.wb_temperature)
+
+    # 分辨率对不上就说明打开的不是配置里那台（比如编号漂移又开回了笔记本内置）。
+    # 与其让后面所有阈值莫名其妙地失效，不如当场喊出来。
+    if cap.isOpened():
+        aw, ah = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        if (aw, ah) != (cfg.camera.width, cfg.camera.height):
+            print("⚠ 摄像头实际分辨率 %dx%d ≠ 配置 %dx%d：可能开错了设备，"
+                  "跑 check_camera.py 确认编号" % (aw, ah, cfg.camera.width, cfg.camera.height))
     return cap
 
 

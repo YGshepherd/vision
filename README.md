@@ -282,11 +282,12 @@ run.cmd scripts\run_mission.py --mode target --record
 
 ## 七、摄像头
 
-`config/default.json` 已配好外接相机：
+**只用外接那台，笔记本内置不用了。** 所有脚本（含 `run_mission.py`）都从配置读编号，
+没有任何脚本再把 `0` 当默认值写死。
 
 | 项 | 值 | 原因 |
 |---|---|---|
-| `camera.index` | `1` | 0 是笔记本内置，1 是外接 HD Webcam |
+| `camera.index` | `1` | 外接 HD Webcam；`0` 是笔记本内置（现在不用） |
 | `camera.backend` | `"msmf"` | 同一台相机 DSHOW 跑 720P 只有 **10 fps**，MSMF 有 **30 fps** |
 | `camera.width/height` | `1280×720` | 1.5 m 处 1 px ≈ 1.4 mm；640×480 只有 2.8 mm |
 | `camera.flip` | `"hv"` | 倒装转 180°；正装改 `false` |
@@ -294,8 +295,18 @@ run.cmd scripts\run_mission.py --mode target --record
 
 ```powershell
 run.cmd scripts\tune_exposure.py              # 过曝先锁曝光，别先调别的
-run.cmd scripts\check_camera.py --max 3       # 分不清哪个编号时
+run.cmd scripts\check_camera.py --max 3       # 换了 USB 口后编号变了，用它重新确认
 ```
+
+**编号漂了怎么办**：拔插 USB 后编号可能变（内置=0、外接=1 是当前状态）。
+跑 `check_camera.py --max 3`，看哪台支持 1920×1080——那就是外接的，然后把编号写进配置：
+
+```powershell
+run.cmd scripts\config_set.py camera.index 1
+```
+
+> 打开时如果实际分辨率和配置不符，程序会直接打印
+> `⚠ 摄像头实际分辨率 … ≠ 配置 …`，说明开错设备了，别忽略这行。
 
 ---
 

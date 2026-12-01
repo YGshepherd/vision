@@ -53,6 +53,9 @@ def detect_calib(cfg: Config, tries: int = 40, show: bool = False):
     cap = open_camera(cfg)
     if not cap.isOpened():
         raise SystemExit("打不开摄像头")
+    print("找纸用的摄像头：index=%d  %dx%d  backend=%s"
+          % (cfg.camera.index, cfg.camera.width, cfg.camera.height,
+             cfg.camera.backend))
     best, best_score = None, -1e9
     win = "找靶纸（对准后等它自动锁定，q 退出）"
     try:
