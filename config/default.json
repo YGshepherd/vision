@@ -22,7 +22,7 @@
       "RED": [
         [
           0,
-          104,
+          140,
           70,
           7,
           255,
@@ -30,7 +30,7 @@
         ],
         [
           173,
-          104,
+          140,
           70,
           179,
           255,
@@ -175,5 +175,15 @@
     "port": "COM3",
     "baud": 115200,
     "rate_hz": 50.0
+  },
+  "paper": {
+    "paper_w_mm": 210.0,
+    "paper_h_mm": 297.0,
+    "border_mm": 10.0,
+    "dark_thresh": 80,
+    "close_kernel": 7,
+    "min_area_ratio": 0.03,
+    "paper_min_brightness": 110.0,
+    "min_contrast": 25.0
   }
 }

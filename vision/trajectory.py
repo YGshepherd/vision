@@ -119,25 +119,27 @@ def circle_plan(radius_mm: float, period_s: float = 8.0,
 
 
 def dwell_markers(plan: Plan, min_hold_s: float = 0.2) -> List[Tuple[float, float]]:
-    """找出「停留」区间，用于统计打靶是否满足 ≥0.2s 的判定条件。"""
-    out: List[Tuple[float, float]] = []
-    start = None
-    prev = None
-    for w in plan.waypoints:
-        if not w.laser:
-            if start is not None and prev is not None:
-                out.append((start, prev.t))
-                start = None
+    """找出激光点亮的停留区间 [起, 止]，用来核对「单点停留 ≥0.2s」的判定。"""
+    wps = plan.waypoints
+    holds: List[Tuple[float, float]] = []
+    i = 0
+    while i < len(wps):
+        if not wps[i].laser:
+            i += 1
             continue
-        if prev is not None and abs(w.x - prev.x) < 1e-6 and abs(w.y - prev.y) < 1e-6:
-            if start is None:
-                start = prev.t
-            prev = w
+        j = i
+        # 连续同位置的点亮航点
+        while (j + 1 < len(wps) and wps[j + 1].laser
+               and abs(wps[j + 1].x - wps[j].x) < 1e-6
+               and abs(wps[j + 1].y - wps[j].y) < 1e-6):
+            j += 1
+        if j + 1 < len(wps):
+            end = wps[j + 1].t
+            if not (abs(wps[j + 1].x - wps[j].x) < 1e-6
+                    and abs(wps[j + 1].y - wps[j].y) < 1e-6):
+                end = wps[j].t          # 下一点位置不同，说明到此就灭了
         else:
-            if start is not None and prev is not None:
-                out.append((start, prev.t))
-            start = w.t
-            prev = w
-    if start is not None and prev is not None:
-        out.append((start, prev.t))
-    return [(a, b) for a, b in out if b - a >= min_hold_s]
+            end = wps[j].t
+        holds.append((wps[i].t, end))
+        i = j + 1
+    return [(a, b) for a, b in holds if b - a >= min_hold_s]
