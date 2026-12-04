@@ -4,7 +4,7 @@
     跟踪移动目标用 `$V`（相对偏差，闭环）；画正弦/画圆必须用 `$G`（绝对角度，开环播放）。
     两条链路完全不同，混在一起，赛场上最容易改错地方。
 
-帧格式（100 Hz，详见 docs/视觉-下位机对接.md 第 8 节）：
+帧格式（100 Hz，详见 docs/视觉-下位机对接.md 第 3 节）：
     $G,seq,mode,yaw_cdeg,pitch_cdeg,laser,flags*XX
     mode  1=四点打靶 2=正弦 3=画圆 4=回中
     flags bit0=本帧有效 bit1=故障
@@ -16,8 +16,6 @@
 """
 from __future__ import annotations
 
-import math
-import time
 from typing import List, Optional, Tuple
 
 from .protocol import checksum

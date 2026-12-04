@@ -113,7 +113,7 @@ def wait_paper(view, timeout_s: float = 60.0, confirm: int = 5,
     t0 = time.perf_counter()
     streak = 0
     prev_obj, prev_cur = None, None
-    last_report = -1e9
+    last_report = 0.0
     while True:
         dt = time.perf_counter() - t0
         if dt > timeout_s or view.quit_pressed:

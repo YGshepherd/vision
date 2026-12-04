@@ -57,6 +57,7 @@
 ```powershell
 .\run.cmd scripts\test_paper.py            # 黑框识别 4 个场景，全过才算改对
 .\run.cmd scripts\test_mission.py          # 打靶/正弦/画的落点精度 11 项
+.\run.cmd scripts\test_auto.py             # 自动标定锁定逻辑 5 项（不接摄像头）
 .\run.cmd scripts\run_camera.py --paper    # 肉眼确认绿框贴住胶布内沿
 ```
 
@@ -281,6 +282,15 @@ $G,1024,2,-1830,450,1,1*64
 .\run.cmd scripts\run_mission.py --mode target --record
 ```
 
+下位机的参考解析代码在 `firmware\protocol_parser.c` + `.h`（`$V` 和 `$G` 都支持，
+`firmware\test_protocol.c` 自测 25 项），直接搬进 F407 工程即可。
+串口先自测一遍（TX-RX 短接）：
+
+```powershell
+.\run.cmd scripts\test_serial.py --port COM8 --loopback     # 期望：✓ 回环一致
+.\run.cmd scripts\test_serial.py --port loop:// --loopback  # 没硬件时的干跑
+```
+
 ### 6.1 比赛当天：一条命令跑完（`--auto`）
 
 规则允许**上电后一次性标定 ≤60 s 且不计入测试时间**，所以把找纸放在计时之前做：
@@ -300,7 +310,7 @@ $G,1024,2,-1830,450,1,1*64
 
 完整操作步骤见 `docs\比赛当天流程.md`。
 
-完整约定见 `docs\视觉-下位机对接.md` 第 8 节。
+完整约定见 `docs\视觉-下位机对接.md` 第 3 节（`$G` 帧）。
 
 ---
 
@@ -429,6 +439,9 @@ out/               指标、曲线、样张
 | 黑框模式整链 | **30 fps**（287 帧 / 10 s，含检测+叠加） |
 | `test_paper.py` | 4/4，角点误差 2.42~2.44 px（与电脑一致） |
 | `test_mission.py` | 11/11 |
+| `test_auto.py` | 5/5 |
+| `--auto` 全流程 | 标定 **1.6 s**（连续 5 帧稳定）、倒计时、播放 344 帧 / 3.44 s / 迟到 0 |
+
 自检 `selftest.py` **8/8**。
 
 > 以上是**只含算法和链路**的误差。真机还要加激光同轴偏差（≤3 mm）和网格残差，
@@ -461,7 +474,7 @@ out/               指标、曲线、样张
 .\run.cmd scripts\run_sim.py                    # 纯仿真闭环，出视频和指标
 ```
 
-串口走 `$V` 帧（50 Hz，相对偏差），格式见 `docs\视觉-下位机对接.md` 第 3 节。
+串口走 `$V` 帧（50 Hz，相对偏差），格式见 `docs\视觉-下位机对接.md` 第 4 节。
 换 YOLO：`{"detector": {"backend": "yolo", "model": "yolo26n-seg.pt"}}`，需 `pip install ultralytics`。
 
 ---
