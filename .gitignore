@@ -13,6 +13,7 @@ __pycache__/
 out/*.mp4
 out/*.gif
 out/*.jpg
+out/*.zip
 out/calib_patch_*.png
 out/_cfg_test.json
 out/rules.txt
