@@ -1,6 +1,0 @@
--mlongcalls
--fno-builtin-memcpy
--fno-builtin-memset
--fno-builtin-bzero
-"-specs=C:/Users/Levi/Desktop/
-/firmware/esp32s3_bridge/build/specs/picolibc.specs"

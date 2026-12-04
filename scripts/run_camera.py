@@ -58,9 +58,6 @@ def main() -> int:
     ap.add_argument("--no-show", action="store_true")
     ap.add_argument("--color", default=None,
                     help="只跟踪指定颜色，如 RED / GREEN；空字符串表示不限")
-    ap.add_argument("--net", default=None,
-                    help="ESP32-S3 中转板 IP（如 192.168.4.1），走 WiFi UDP 下发")
-    ap.add_argument("--net-port", type=int, default=5001, help="$V 目标端口（默认 5001）")
     ap.add_argument("--paper", action="store_true",
                     help="靶纸黑框模式：识别 A4 黑胶布边框并标出 P1~P4（校赛 A 题）")
     ap.add_argument("--duration", type=float, default=0.0, help="秒，0 表示一直跑")
@@ -87,17 +84,8 @@ def main() -> int:
         print("只跟踪颜色：%s" % (cfg.stability.preferred_color or "不限"))
 
     link = None
-    echo_path = None
-    if args.net:
-        # 走 ESP32-S3 中转：电脑 --WiFi/UDP--> ESP32 --UART--> STM32
-        from vision.wifi import UdpLink
-        link = UdpLink(args.net, args.net_port)
-        ok = link.open()
-        print("网络下发 -> %s:%d (%s)" % (args.net, args.net_port,
-                                         "就绪" if ok else "失败：" + link.error))
-    elif args.serial_echo or args.serial_log:
+    if args.serial_echo or args.serial_log:
         # 不接硬件也能看协议：把要发的帧原样打出来 / 写文件
-        from vision.protocol import encode
         class EchoLink:
             def __init__(self, path=None):
                 self.path = path

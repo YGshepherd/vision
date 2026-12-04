@@ -20,8 +20,6 @@ out/after_lock.jpg
 out/live_*.jpg
 out/tune_preview.jpg
 out/paper_far*.jpg
-out/mock.log
-out/mock.err
 
 # 编辑器
 .idea/

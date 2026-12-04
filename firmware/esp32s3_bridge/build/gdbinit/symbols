@@ -1,9 +1,0 @@
-
-
-# Load bootloader symbols
-set confirm off
-    add-symbol-file C:/Users/Levi/Desktop/视觉学习/firmware/esp32s3_bridge/build/bootloader/bootloader.elf
-set confirm on
-
-# Load application symbols
-file C:/Users/Levi/Desktop/视觉学习/firmware/esp32s3_bridge/build/esp32s3_bridge.elf

@@ -78,8 +78,7 @@ def encode(seq: int, state: State, track_id: Optional[int], cls_name: str,
 def encode_s(seq: int, yaw_deg: float, pitch_deg: float, err_flags: int = 0) -> bytes:
     """`$S` 上行回传：STM32 的**实际**编码器角度（0.01°）。
 
-    ESP32-S3 中转时，STM32 把 `$S` 发给 ESP32，ESP32 原样转发给电脑。
-    视觉端拿它做两件事：
+    STM32 通过同一条串口把 `$S` 回给上位机（香橙派），视觉端拿它做两件事：
         ① 标定链路延时——对比"指令角度序列"和"实际角度序列"的时间差；
         ② 判断是否到位——打靶时提前关激光，少拖尾。
     """

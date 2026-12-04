@@ -13,11 +13,11 @@
     # 3) 接真下位机
     run.cmd scripts\\run_mission.py --mode circle --serial COM3
 
-    # 3b) 走 ESP32-S3 中转（摄像头接电脑，控制走 WiFi）
-    run.cmd scripts\\run_mission.py --mode circle --net 192.168.4.1
-
     # 4) 用摄像头现场找纸，而不是用仿真纸面
     run.cmd scripts\\run_mission.py --mode target --detect --index 0
+
+    # 5) 比赛当天：上电标定(≤60 s，规则不计时) → 倒计时 → 执行，全程不按键
+    run.cmd scripts\\run_mission.py --auto --mode target --serial /dev/ttyUSB0
 
 仿真里那个 `虚拟云台` 加了 20 ms 延时、0.007° 微步量化、30 ms 位置环滞后——
 正是这三样让"A=30 mm 的正弦"在闭环下会画歪，所以先看误差有没有过 5 mm 再上硬件。
@@ -207,8 +207,6 @@ def main() -> int:
     ap.add_argument("--sim", action="store_true", help="虚拟云台仿真（不接硬件）")
     ap.add_argument("--record", action="store_true", help="只记录不发送")
     ap.add_argument("--serial", default="", help="真实串口，如 COM3")
-    ap.add_argument("--net", default="", help="走 ESP32-S3 中转，填它的 IP，如 192.168.4.1")
-    ap.add_argument("--g-port", type=int, default=5002, help="$G 目标端口（默认 5002）")
     ap.add_argument("--detect", action="store_true", help="用摄像头现场检测靶纸")
     ap.add_argument("--no-show", action="store_true", help="不开预览窗口")
     ap.add_argument("--index", type=int, default=None,
@@ -320,15 +318,7 @@ def main() -> int:
 
     # ---- 选接收端 ----
     turret = None
-    if args.net:
-        # 电脑 --WiFi/UDP--> ESP32-S3 --UART--> STM32
-        from vision.wifi import UdpGSink
-        sink = UdpGSink(args.net, args.g_port)
-        if not sink.open():
-            print("UDP 打开失败：%s" % sink.error)
-            return 1
-        print("网络下发 -> %s:%d，%d Hz" % (args.net, args.g_port, args.rate))
-    elif args.serial:
+    if args.serial:
         sink = gcode.SerialSink(args.serial, cfg.serial.baud)
         if not sink.open():
             print("串口打开失败：%s" % sink.error)
