@@ -111,12 +111,6 @@
 .\run.cmd scripts\calibrate.py grid --csv calib\grid.csv --save
 ```
 
-**颜色**（赛场用不到，赛题若临时改才用）
-
-```powershell
-.\run.cmd scripts\tune_color.py
-```
-
 ---
 
 ## 一、赛题要点（写代码的唯一依据）
@@ -464,10 +458,10 @@ out/               指标、曲线、样张
 
 ## 十二、备用功能（赛题用不到）
 
-万一赛题临时改成"追踪彩色目标"，这里还能用：
+万一赛题临时改成"追踪彩色目标"，这里还能用（颜色阈值直接在 `config\default.json`
+的 `detect.colors` 里改，没有专门的调参工具了）：
 
 ```powershell
-.\run.cmd scripts\tune_color.py                 # 调 RED/GREEN/BLUE/YELLOW 阈值
 .\run.cmd scripts\run_camera.py                 # 实时跟踪 + 预览
 .\run.cmd scripts\run_camera.py --color RED     # 只跟指定颜色
 .\run.cmd scripts\selftest.py                   # 8 项自检

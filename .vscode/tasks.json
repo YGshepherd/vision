@@ -39,18 +39,6 @@
       }
     },
     {
-      "label": "颜色调参",
-      "type": "shell",
-      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
-      "args": [
-        "scripts\\tune_color.py"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
-    },
-    {
       "label": "找摄像头",
       "type": "shell",
       "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
