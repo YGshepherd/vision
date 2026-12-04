@@ -20,7 +20,6 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 
 from vision import Config, open_camera, read_frame                     # noqa: E402
 from vision.calib import CalibFile, LaserOffset, calibrate_camera       # noqa: E402

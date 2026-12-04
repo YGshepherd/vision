@@ -349,7 +349,7 @@ $G,1024,2,-1830,450,1,1*64
 | **曝光值不能照搬** | 画面全黑或死白 | Windows 的 `-9` 是 log2 写法，V4L2 用绝对值，必须 `tune_exposure.py` 重标 |
 | **PyPI 装不了 OpenCV** | `pip install opencv-python` 失败 | aarch64 没有 wheel，`setup_env.sh` 会自动改用 `apt install python3-opencv` |
 
-推送工程（自动排除 200 MB 的 `.venv/.pydeps`）：
+推送工程（自动排除 210 MB 的 `.venv`）：
 
 ```powershell
 .\push_to_pi.cmd -PiAddr 172.21.90.20 -DryRun   # 先只打包看大小
@@ -452,7 +452,6 @@ out/               指标、曲线、样张
 | 外接相机只有 10 fps | DSHOW 按 YUY2 协商 | `camera.backend` 改 `"msmf"` |
 | 画面上下颠倒 | 摄像头倒装 | `camera.flip` 改 `"hv"` |
 | `python` 打不开 | PATH 是 Microsoft Store 占位程序 | 一律用 `run.cmd` |
-| `imshow` 报错 | 加载到了 `.pydeps` 里的 headless OpenCV | 新脚本先 `import cv2`，再插 `.pydeps` |
 
 ---
 

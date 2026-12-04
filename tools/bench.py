@@ -10,7 +10,6 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 
 from sim.scene import Scene          # noqa: E402
 from vision import Config, VisionPipeline  # noqa: E402

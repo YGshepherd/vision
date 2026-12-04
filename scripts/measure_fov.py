@@ -25,7 +25,6 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 
 from vision import Config                                   # noqa: E402
 from vision.paper import detect_paper                       # noqa: E402

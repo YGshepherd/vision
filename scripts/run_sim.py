@@ -18,7 +18,6 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 
 from sim.plant import Gimbal                      # noqa: E402
 from sim.scene import Scene                       # noqa: E402

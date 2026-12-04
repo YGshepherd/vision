@@ -19,7 +19,6 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 from run_mission import wait_paper        # noqa: E402
