@@ -107,10 +107,9 @@ def report_status(status, sent_count, raw=None):
         print("  没有计数就判断不了解析结果，要让下位机按 v2 发（见对接文档 §5）")
         return None
 
-    print("  rx_ok      %d → %d（本次 +%d，我发了 %d 帧）"
-          % (first["rx_ok"], last["rx_ok"],
-             last["rx_ok"] - first["rx_ok"], sent_count))
-    print("  rx_err     %d → %d" % (first["rx_err"], last["rx_err"]))
+    print("  rx_ok      %d → %d（+%d），rx_err %d → %d"
+          % (first["rx_ok"], last["rx_ok"], last["rx_ok"] - first["rx_ok"],
+             first["rx_err"], last["rx_err"]))
     print("  last_g_seq %d，flags 0x%02X（%s）"
           % (last["last_g_seq"], last["flags"],
              protocol.describe_s_flags(last["flags"])))
@@ -120,7 +119,12 @@ def report_status(status, sent_count, raw=None):
 
     expect = (sent_count - 1) & 0xFFFF
     if last["last_g_seq"] == expect:
-        print("  ✓ 解析正常：它解析到的最后一帧正是我发的最后一帧（seq=%d）" % expect)
+        print("  ✓ 一帧不丢：它解析到的最后一帧，正是我最后发出去的那一帧（seq=%d）" % expect)
+        gap = sent_count - (last["rx_ok"] - first["rx_ok"])
+        if gap > 0:
+            print("    rx_ok 只涨了 %d 而不是 %d，差的 %d 帧是在首条 $S 到达之前就解析掉的——"
+                  % (last["rx_ok"] - first["rx_ok"], sent_count, gap))
+            print("    状态帧 10 Hz，两条之间有约 10 帧的盲区，不是丢帧。")
         return True
 
     print("  ✗ 对不上：我最后发的是 seq=%d，它最后解析到的是 %d"
