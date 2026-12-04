@@ -188,6 +188,9 @@
     "paper_min_brightness": 110.0,
     "min_contrast": 25.0,
     "max_area_ratio": 0.9,
-    "aspect_tol": 0.18
+    "aspect_tol": 0.18,
+    "subpix": true,
+    "subpix_win": 3,
+    "subpix_max_jump": 5.0
   }
 }

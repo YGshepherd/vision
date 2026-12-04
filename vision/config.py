@@ -149,6 +149,13 @@ class PaperCfg:
     aspect_tol: float = 0.18       # 长宽比容差：A4 是 210:297，允许 ±18%
     paper_min_brightness: float = 110.0   # 纸面平均灰度下限
     min_contrast: float = 25.0    # 纸面与黑框的灰度差下限（判"里面亮外面黑"）
+    # 角点亚像素细化：轮廓是整数像素，不细化的话角点会"整像素跳格"，
+    # 1.5 m 外 720p 下 1 px ≈ 2.4 mm，抖动直接吃进打靶判定线。
+    subpix: bool = True
+    subpix_win: int = 3           # 细化窗口半宽（(2*3+1)^2 = 7x7 像素）
+    subpix_max_jump: float = 5.0  # 细化跑偏超过这个像素数就退回原值（安全阀）
+                                  # 2 px 太紧：实测有角点本来就需要修 2.5 px，
+                                  # 会被误判成"跑飞"而退回，误差反而留在 2.4 px
 
 
 @dataclass
