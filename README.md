@@ -458,8 +458,9 @@ out/               指标、曲线、样张
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| 窗口里没有绿框 | 纸不在画面里 / 过曝 / 太远 | 先看画面亮度，再 ±20 调 `dark_thresh` |
+| 窗口里没有绿框 | 纸不在画面里 / 过曝 / 太远 | 先跑 `scripts\diagnose_paper.py` 看诊断，再 ±20 调 `dark_thresh` |
 | 绿框套到了平板、窗框 | 只靠"内亮外暗"会误判 | 已加长宽比约束；仍误检就调小 `aspect_tol` |
+| 角点轻微跳动 | 传感器噪声 + MJPG 压缩 + 二值化阈值翻跳，**正常** | `scripts\diagnose_paper.py --frames 60` 量一下，σ<1 px、帧间跳变<2 px 就不用管 |
 | 外接相机只有 10 fps | DSHOW 按 YUY2 协商 | `camera.backend` 改 `"msmf"` |
 | 画面上下颠倒 | 摄像头倒装 | `camera.flip` 改 `"hv"` |
 | `python` 打不开 | PATH 是 Microsoft Store 占位程序 | 一律用 `run.cmd` |
