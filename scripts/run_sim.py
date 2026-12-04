@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 from sim.plant import Gimbal                      # noqa: E402
 from sim.scene import Scene                       # noqa: E402
 from tools.plot import line_chart                 # noqa: E402
-from vision import Config, State, VisionPipeline  # noqa: E402
+from vision import Config, VisionPipeline         # noqa: E402
 from vision import overlay                        # noqa: E402
 
 OUT = os.path.join(ROOT, "out")

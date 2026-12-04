@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import glob
-import json
 import os
 import sys
 
@@ -25,7 +24,7 @@ sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 
 from vision import Config, open_camera, read_frame                     # noqa: E402
 from vision.calib import CalibFile, LaserOffset, calibrate_camera       # noqa: E402
-from vision.laser import detect_spot, draw_spot, spot_in_paper          # noqa: E402
+from vision.laser import detect_spot, draw_spot                         # noqa: E402
 from vision.paper import detect_paper, draw_paper_debug                 # noqa: E402
 from vision.targeting import Mount                                      # noqa: E402
 
@@ -124,7 +123,6 @@ def cmd_laser(args) -> int:
 def cmd_grid(args) -> int:
     cf = CalibFile.load(CALIB_PATH)
     if args.demo:
-        rng = np.random.default_rng(1)
         xs = np.linspace(-80, 80, 9)
         ys = np.linspace(-120, 120, 11)
         X, Y = np.meshgrid(xs, ys)

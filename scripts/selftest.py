@@ -23,7 +23,7 @@ from sim.plant import Gimbal                      # noqa: E402
 from sim.scene import Scene                       # noqa: E402
 from vision import Config, State, VisionPipeline  # noqa: E402
 from vision.detector import Detection             # noqa: E402
-from vision.protocol import checksum, decode, encode  # noqa: E402
+from vision.protocol import decode, encode            # noqa: E402
 from vision.tracker import MultiObjectTracker     # noqa: E402
 from vision.stability import TargetManager        # noqa: E402
 from vision.kalman import BoxKalman               # noqa: E402
@@ -92,7 +92,7 @@ def test_state_machine() -> None:
     tm = TargetManager(cfg.stability)
     states = []
     for i in range(90):
-        tracks = tr.update([det(480 + 0.8 * i, 270)], i / 60, i, 1 / 60)
+        tr.update([det(480 + 0.8 * i, 270)], i / 60, i, 1 / 60)
         st = tm.update(tr.tracks, i, i / 60, 1 / 60, (960, 540))
         states.append(st.state)
     locked_at = next((k for k, s in enumerate(states) if s == State.LOCKED), None)

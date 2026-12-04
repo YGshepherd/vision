@@ -12,7 +12,6 @@
 """
 from __future__ import annotations
 
-import math
 import os
 import sys
 
@@ -24,7 +23,7 @@ sys.path.insert(0, os.path.join(ROOT, ".pydeps"))
 
 from vision import gcode, mission                                   # noqa: E402
 from vision.config import Config                                    # noqa: E402
-from vision.paper import paper_corner_mm, synthetic_paper           # noqa: E402
+from vision.paper import synthetic_paper                            # noqa: E402
 from vision.targeting import Mount, PaperTargeter                   # noqa: E402
 from vision.trajectory import dwell_markers                         # noqa: E402
 
@@ -102,7 +101,7 @@ def main() -> int:
     check("角度↔纸面 往返自洽（<0.01mm）", not geo_bad, " ".join(geo_bad) or "全部 0.000")
 
     # ---------------- [C] 可行性 ----------------
-    st = plan_st = plans["target"].stats()
+    st = plans["target"].stats()
     dur_ok = plans["target"].duration <= 5.0
     acc_ok = max(st["a_yaw"], st["a_pitch"]) <= 2000.0
     check("打靶：4 点在 5 s 内完成", dur_ok, "%.2f s" % plans["target"].duration)

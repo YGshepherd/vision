@@ -115,7 +115,8 @@
         "pyflakes",
         "scripts",
         "vision",
-        "tools"
+        "tools",
+        "sim"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
