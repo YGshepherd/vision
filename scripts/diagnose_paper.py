@@ -22,6 +22,7 @@ import argparse
 import json
 import os
 import sys
+import time
 
 import cv2
 import numpy as np
@@ -75,6 +76,7 @@ def print_single(frame, cfg) -> int:
 def print_jitter(caps, cfg, frames: int) -> int:
     corners = []
     missed = 0
+    t0 = time.perf_counter()
     for i in range(frames):
         frame = grab(caps, cfg, warm=1)
         if frame is None:
@@ -85,9 +87,11 @@ def print_jitter(caps, cfg, frames: int) -> int:
             missed += 1
             continue
         corners.append(np.asarray(calib.corners, dtype=np.float64))
+    elapsed = time.perf_counter() - t0
 
     got = len(corners)
-    print("连拍 %d 帧：检出 %d 帧，漏检 %d 帧" % (frames, got, missed))
+    print("连拍 %d 帧：检出 %d 帧，漏检 %d 帧，用时 %.2f s → %.1f fps（含检测）"
+          % (frames, got, missed, elapsed, frames / max(elapsed, 1e-6)))
     if got < 2:
         print("少于 2 帧，量不出抖动")
         return 1 if missed else 0
