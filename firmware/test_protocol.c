@@ -2,6 +2,7 @@
  * protocol_parser 的自测：喂真实帧，验证解析、校验、超时三条线。
  *
  * 编译运行（Windows / Linux 都行，只要有 gcc）：
+ *     mkdir tmp                       # .gitignore 已忽略这个目录；Windows 用 mkdir tmp
  *     gcc -std=c99 -Wall -Wextra -I firmware \
  *         firmware/protocol_parser.c firmware/test_protocol.c -o tmp/test_protocol
  *     ./tmp/test_protocol
