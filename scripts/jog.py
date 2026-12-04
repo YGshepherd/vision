@@ -91,15 +91,27 @@ def main() -> int:
     ap.add_argument("--no-laser", action="store_true", help="全程不点亮（只验方向）")
     ap.add_argument("--square", type=float, default=None, metavar="DEG",
                     help="走一圈四个角，参数是半边长（度），例如 4")
+    ap.add_argument("--sweep", type=float, default=None, metavar="DEG",
+                    help="来回扫：+DEG → -DEG → 0，重复 --cycles 次（看动没动最清楚）")
+    ap.add_argument("--sweep-axis", default="pitch", choices=["pitch", "yaw"],
+                    help="扫哪个轴，默认 pitch")
+    ap.add_argument("--cycles", type=int, default=3, help="--sweep 重复几轮")
     ap.add_argument("--rate", type=float, default=DEFAULT_RATE, help="下发频率 Hz")
     ap.add_argument("--delay", type=float, default=2.0, help="开始前倒计时秒数")
     args = ap.parse_args()
 
     if args.hold is None:
-        args.hold = 0.6 if args.square else 1.5
+        args.hold = 0.6 if (args.square or args.sweep) else 1.5
 
     # 点位：走一圈的顺序和赛题一致（左下 → 右下 → 右上 → 左上）
-    if args.square:
+    if args.sweep:
+        a = abs(args.sweep)
+        points = []
+        for _ in range(max(1, args.cycles)):
+            for v in (a, -a, 0.0):
+                points.append((v, 0.0) if args.sweep_axis == "yaw"
+                              else (0.0, v))
+    elif args.square:
         s = abs(args.square)
         points = [(-s, -s), (s, -s), (s, s), (-s, s)]
     else:
