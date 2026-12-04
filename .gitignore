@@ -8,18 +8,14 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 
-# 运行产物（指标 json 和曲线建议保留，视频/动图太大不提交）
+# 运行产物（只留 4 个能说明问题的：sim_metrics/sim_error/control_compare）
+# 视频和动图太大，不进版本库；调参截图每次跑都会新增，一律忽略
 out/*.mp4
 out/*.gif
-out/cam_*.jpg
-# 调参产生的样张：每次扫曝光/打点都会新增，不该进版本库
-out/expo_*.jpg
-out/snap_*.jpg
-out/external_cam*.jpg
-out/after_lock.jpg
-out/live_*.jpg
-out/tune_preview.jpg
-out/paper_far*.jpg
+out/*.jpg
+out/calib_patch_*.png
+out/_cfg_test.json
+out/rules.txt
 
 # 编辑器
 .idea/
