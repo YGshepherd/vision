@@ -23,6 +23,9 @@ class CameraCfg:
     # 外接 USB 相机在 DSHOW 下 720P 只有 10fps，换 MSMF 就是 30fps。
     # auto = 跟随平台默认（Windows 用 DSHOW）；dshow/msmf/any 强制指定。
     backend: str = "auto"
+    # USB2 口带宽有限，UVC 相机默认走 YUY2（未压缩）时 720P 只有 10~20 fps；
+    # 改成 MJPG（相机内部压缩）通常能翻倍。留空 = 不干预，由驱动自己协商。
+    fourcc: str = ""
     # 比赛现场（固定光照）务必锁死曝光/白平衡；用笔记本摄像头调试时先别锁，
     # Windows 上 CAP_PROP_EXPOSURE 是 log2 秒，随手填个 -6 画面就黑成一片。
     lock_exposure: bool = False
@@ -41,6 +44,7 @@ class ColorCfg:
     close_iters: int = 1
     # 每个颜色可以有多个区间，统一写成 (c1_lo, c2_lo, c3_lo, c1_hi, c2_hi, c3_hi)
     # 红色必须两段：色相在 0 和 180 附近是连通的
+    # 只放赛题会用到的目标颜色；靶纸黑框不走颜色，走 paper.py 的灰度检测
     ranges_hsv: Dict[str, List[Tuple[int, ...]]] = field(default_factory=lambda: {
         "RED": [(0, 140, 70, 7, 255, 255), (173, 140, 70, 179, 255, 255)],
         "GREEN": [(40, 80, 60, 85, 255, 255)],
@@ -139,7 +143,10 @@ class PaperCfg:
     border_mm: float = 10.0       # 黑胶布边框宽度
     dark_thresh: int = 80         # 黑框灰度阈值（现场光照变了就改这个）
     close_kernel: int = 7         # 闭运算核，用来把边框接成闭环
-    min_area_ratio: float = 0.03  # 纸面至少占画面多少，太小说明太远
+    # 1.5 m + 1280x720 + 62° 视场时，A4 内框只占画面 2.9%，阈值不能设成 3%
+    min_area_ratio: float = 0.008  # 纸面至少占画面多少，太小说明太远/看错了
+    max_area_ratio: float = 0.90   # 几乎糊满整个画面，多半是把墙/桌面当成纸了
+    aspect_tol: float = 0.18       # 长宽比容差：A4 是 210:297，允许 ±18%
     paper_min_brightness: float = 110.0   # 纸面平均灰度下限
     min_contrast: float = 25.0    # 纸面与黑框的灰度差下限（判"里面亮外面黑"）
 

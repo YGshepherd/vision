@@ -119,6 +119,22 @@
       "problemMatcher": []
     },
     {
+      "label": "静态检查（pyflakes）",
+      "type": "shell",
+      "command": "${workspaceFolder}\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "pyflakes",
+        "scripts",
+        "vision",
+        "tools"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "重建环境（setup_env）",
       "type": "shell",
       "command": "setup_env.cmd",

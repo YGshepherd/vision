@@ -45,6 +45,17 @@ class Mount:
         fy = (height / 2.0) / math.tan(vfov / 2.0)
         return Mount(fx=fx, fy=fy, cx=width / 2.0, cy=height / 2.0)
 
+    @staticmethod
+    def from_intrinsics(mtx) -> "Mount":
+        """直接用棋盘格标出来的内参矩阵建 Mount。
+
+        from_fov 假设了正方形像素、光轴正中；实测这颗镜头 fx=612 / fy=650 差 5.8%，
+        用内参就不会有这个偏差，而且配上去畸变后，画面边缘的角度也准。
+        """
+        m = np.asarray(mtx, dtype=np.float64)
+        return Mount(fx=float(m[0, 0]), fy=float(m[1, 1]),
+                     cx=float(m[0, 2]), cy=float(m[1, 2]))
+
 
 class PaperTargeter:
     """把「纸面坐标」翻译成「云台该转多少度」。"""

@@ -1,50 +1,24 @@
 /*
- * 视觉帧解析示例（STM32 / 任何 MCU 可用）
+ * 视觉帧解析（参考实现）
  *
- * 协议：$V,seq,state,id,cls,color,u,v,ex_cdeg,ey_cdeg,yaw_cdeg,pitch_cdeg,conf_milli,age_ms,flags*XX\r\n
- * 要点：
- *   1) 串口中断里只做"收字节进环形缓冲"，解析放主循环，别在中断里 split 字符串；
- *   2) 校验失败直接丢帧，不要试图纠错；
- *   3) 超过 200ms 没有新帧，必须让执行机构停下（fail-safe），
- *      这是电赛现场最容易忽略、也最容易扣分的一条。
+ * 协议说明、使用方法、三条铁律见 protocol_parser.h。
+ * 这里只做三件事：收字节 → 找 $ / * / 校验 → 按帧头分派给 $V 或 $G。
+ *
+ * 为什么 $V 和 $G 用同一个缓冲：串口上它们是交替出现的（A 题只发 $G），
+ * 一个环形缓冲 + 一次解析最简单，也最不容易在赛场上改错。
  */
-#include <stdint.h>
-#include <string.h>
+#include "protocol_parser.h"
+
 #include <stdlib.h>
-
-#define VISION_TIMEOUT_MS   200u
-#define VISION_BUF_SIZE     128u
-#define VISION_FIELDS       15      /* 含开头的 "V" */
-
-typedef enum {
-    VS_SEARCHING = 0, VS_DETECTED = 1, VS_TRACKING = 2,
-    VS_STABLE = 3, VS_LOCKED = 4, VS_LOST = 5
-} vision_state_t;
-
-typedef struct {
-    uint16_t seq;
-    uint8_t  state;
-    int16_t  id;          /* -1 表示无目标 */
-    char     cls[13];
-    char     color[9];
-    int16_t  u, v;        /* 瞄准点像素；-32768 表示无效 */
-    int16_t  ex_cdeg;     /* 水平角偏差 0.01deg，正=目标在右，位置环用它 */
-    int16_t  ey_cdeg;     /* 竖直角偏差 0.01deg，正=目标在下 */
-    int16_t  yaw_cdeg;    /* 角速度指令 0.01 deg/s，正=右转 */
-    int16_t  pitch_cdeg;
-    uint16_t conf_milli;
-    uint16_t age_ms;
-    uint8_t  valid;
-    uint8_t  search;
-    uint32_t last_ms;     /* 收到该帧的时间戳 */
-} vision_frame_t;
+#include <string.h>
 
 static vision_frame_t g_vision;
-static uint8_t  g_buf[VISION_BUF_SIZE];
-static uint16_t g_len;
+static gcode_frame_t  g_gcode;
+static uint8_t        g_buf[VISION_BUF_SIZE];
+static uint16_t       g_len;
 static volatile uint8_t g_frame_ready;
 
-/* ---- 串口中断里调用 ---- */
+/* ---------------------------------------------------------------- 收字节 */
 void vision_rx_byte(uint8_t b)
 {
     if (b == '$') {                 /* 新帧起始，丢弃半截旧帧 */
@@ -58,7 +32,7 @@ void vision_rx_byte(uint8_t b)
     if (b == '\n') g_frame_ready = 1;   /* 主循环里解析 */
 }
 
-/* ---- 异或校验 ---- */
+/* ---------------------------------------------------------------- 校验 */
 static uint8_t frame_checksum(const uint8_t *p, uint16_t n)
 {
     uint8_t x = 0;
@@ -69,10 +43,11 @@ static uint8_t frame_checksum(const uint8_t *p, uint16_t n)
 static int hex2(const char *s)
 {
     int v = 0;
+    if (s == NULL) return -1;
     for (int i = 0; i < 2; ++i) {
         char c = s[i];
         v <<= 4;
-        if (c >= '0' && c <= '9') v |= (c - '0');
+        if (c >= '0' && c <= '9')      v |= (c - '0');
         else if (c >= 'A' && c <= 'F') v |= (c - 'A' + 10);
         else if (c >= 'a' && c <= 'f') v |= (c - 'a' + 10);
         else return -1;
@@ -80,33 +55,28 @@ static int hex2(const char *s)
     return v;
 }
 
-/* ---- 主循环里调用：返回 1 表示解析到一帧有效数据 ---- */
-int vision_poll(uint32_t now_ms)
+/* 把 "V,a,b,c..." / "G,a,b..." 按逗号切开，返回字段数（含帧头字母） */
+static int split(char *p, char *tok[], int max)
 {
-    if (!g_frame_ready) return 0;
-    g_frame_ready = 0;
-
-    uint16_t len = g_len;
-    g_len = 0;
-    if (len < 8 || g_buf[0] != '$') return 0;
-    g_buf[len - 1] = '\0';                       /* 去掉 \n，留 \r */
-
-    char *star = strrchr((char *)g_buf, '*');
-    if (!star || strlen(star) < 3) return 0;
-    int want = hex2(star + 1);
-    if (want < 0) return 0;
-    uint8_t got = frame_checksum(g_buf + 1, (uint16_t)(star - (char *)g_buf) - 1);
-    if (got != (uint8_t)want) return 0;           /* 校验失败，丢 */
-
-    *star = '\0';
-    char *p = (char *)g_buf + 1;
-    if (p[0] != 'V' || p[1] != ',') return 0;
-
-    char *tok[VISION_FIELDS];
     int n = 0;
-    tok[n++] = strtok(p, ",");
-    while (n < VISION_FIELDS && (tok[n] = strtok(NULL, ",")) != NULL) n++;
-    if (n != VISION_FIELDS) return 0;
+    tok[n] = strtok(p, ",");
+    if (tok[n] == NULL) return 0;
+    n = 1;
+    while (n < max) {
+        tok[n] = strtok(NULL, ",");
+        if (tok[n] == NULL) break;
+        n++;
+    }
+    return n;
+}
+
+/* ---------------------------------------------------------------- $V */
+static int parse_v(uint32_t now_ms)
+{
+    char *tok[VISION_FIELDS];
+    char *p = (char *)g_buf + 1;
+    if (split(p, tok, VISION_FIELDS) != VISION_FIELDS) return FRAME_NONE;
+    if (tok[0][0] != 'V') return FRAME_NONE;
 
     g_vision.seq         = (uint16_t)atoi(tok[1]);
     g_vision.state       = (uint8_t)atoi(tok[2]);
@@ -126,16 +96,84 @@ int vision_poll(uint32_t now_ms)
     g_vision.valid       = (uint8_t)(atoi(tok[14]) & 0x01);
     g_vision.search      = (uint8_t)((atoi(tok[14]) >> 1) & 0x01);
     g_vision.last_ms     = now_ms;
-    return 1;
+    return FRAME_V;
 }
 
-/* ---- 控制周期里调用：拿目标，超时就返回 0 ---- */
+/* ---------------------------------------------------------------- $G */
+static int parse_g(uint32_t now_ms)
+{
+    char *tok[GCODE_FIELDS];
+    char *p = (char *)g_buf + 1;
+    if (split(p, tok, GCODE_FIELDS) != GCODE_FIELDS) return FRAME_NONE;
+    if (tok[0][0] != 'G') return FRAME_NONE;
+
+    g_gcode.seq        = (uint16_t)atoi(tok[1]);
+    g_gcode.mode       = (uint8_t)atoi(tok[2]);
+    g_gcode.yaw_cdeg   = (int16_t)atoi(tok[3]);      /* 绝对角度，0.01° */
+    g_gcode.pitch_cdeg = (int16_t)atoi(tok[4]);
+    g_gcode.laser      = (uint8_t)(atoi(tok[5]) ? 1 : 0);
+    g_gcode.flags      = (uint8_t)atoi(tok[6]);
+    g_gcode.last_ms    = now_ms;
+    return FRAME_G;
+}
+
+/* ---------------------------------------------------------------- 主入口 */
+int vision_poll(uint32_t now_ms)
+{
+    if (!g_frame_ready) return FRAME_NONE;
+    g_frame_ready = 0;
+
+    uint16_t len = g_len;
+    g_len = 0;
+    if (len < 8 || g_buf[0] != '$') return FRAME_NONE;
+    g_buf[len - 1] = '\0';                       /* 去掉 \n，留 \r */
+
+    char *star = strrchr((char *)g_buf, '*');
+    if (star == NULL || strlen(star) < 3) return FRAME_NONE;
+    int want = hex2(star + 1);
+    if (want < 0) return FRAME_NONE;
+    uint8_t got = frame_checksum(g_buf + 1, (uint16_t)(star - (char *)g_buf) - 1);
+    if (got != (uint8_t)want) return FRAME_NONE;  /* 校验失败，整帧丢弃 */
+
+    *star = '\0';
+
+    char *p = (char *)g_buf + 1;
+    if (p[0] == 'V' && p[1] == ',') return parse_v(now_ms);
+    if (p[0] == 'G' && p[1] == ',') return parse_g(now_ms);
+    return FRAME_NONE;
+}
+
+/* ---------------------------------------------------------------- 取值 */
 int vision_get(vision_frame_t *out, uint32_t now_ms)
 {
+    if (out == NULL) return 0;
     if (now_ms - g_vision.last_ms > VISION_TIMEOUT_MS) {
         g_vision.valid = 0;      /* 视觉断流：立刻停，不要保持上一条指令 */
         return 0;
     }
     *out = g_vision;
     return out->valid;
+}
+
+int gcode_get(gcode_frame_t *out, uint32_t now_ms)
+{
+    if (out == NULL) return 0;
+    *out = g_gcode;
+
+    /* 超时或本帧无效：强制关激光。激光常亮是直接判负项，
+     * 所以这里不是"返回 0 让上层自己判断"，而是把 laser 清零了再返回。 */
+    if (now_ms - g_gcode.last_ms > GCODE_TIMEOUT_MS || !(g_gcode.flags & GFLAG_VALID)) {
+        out->laser = 0;
+        return 0;
+    }
+    return 1;
+}
+
+void vision_reset(void)
+{
+    memset(&g_vision, 0, sizeof(g_vision));
+    memset(&g_gcode, 0, sizeof(g_gcode));
+    memset(g_buf, 0, sizeof(g_buf));
+    g_len = 0;
+    g_frame_ready = 0;
 }

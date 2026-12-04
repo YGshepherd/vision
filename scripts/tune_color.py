@@ -8,6 +8,7 @@
     H1lo / H1hi   第一段色相区间（红色用 0~7）
     H2lo / H2hi   第二段色相区间（红色用 173~179；其它颜色把它设成 0 / 0 即关闭）
     Smin / Vmin   饱和度、亮度下限
+    Vmax          亮度上限——**调黑色必须用它**（黑色 = V 小，把上限压到 60~80）
     Kernel        形态学核大小（奇数）
 
 按键：s 保存到 config、r 恢复默认、q 退出。
@@ -33,21 +34,23 @@ WIN = "tune_color"
 
 
 
-def _backend():
+def _backend(cfg=None):
     """按平台选后端（Linux 上没有 DirectShow）"""
     try:
         from vision.pipeline import camera_backend
-        return camera_backend()
+        return camera_backend(cfg.camera if cfg is not None else None)
     except Exception:
         return cv2.CAP_ANY
+
 
 def build_mask(frame: np.ndarray, color: str, p: dict) -> np.ndarray:
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     ranges = []
+    vmax = p.get("vmax", 255)
     if p["h1hi"] >= p["h1lo"]:
-        ranges.append((p["h1lo"], p["smin"], p["vmin"], p["h1hi"], 255, 255))
+        ranges.append((p["h1lo"], p["smin"], p["vmin"], p["h1hi"], 255, vmax))
     if p["h2hi"] >= p["h2lo"] and p["h2hi"] > 0 and p["h2lo"] > 0:
-        ranges.append((p["h2lo"], p["smin"], p["vmin"], p["h2hi"], 255, 255))
+        ranges.append((p["h2lo"], p["smin"], p["vmin"], p["h2hi"], 255, vmax))
     mask = masks_for(hsv, ranges) if ranges else np.zeros(hsv.shape[:2], np.uint8)
     k = max(1, p["kernel"])
     k = k if k % 2 == 1 else k + 1
@@ -76,9 +79,9 @@ def render(frame: np.ndarray, mask: np.ndarray) -> np.ndarray:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--index", type=int, default=0)
+    ap.add_argument("--index", type=int, default=None, help="默认取配置里的 camera.index")
     ap.add_argument("--config", default=os.path.join(ROOT, "config", "default.json"))
-    ap.add_argument("--color", default="RED")
+    ap.add_argument("--color", default=None, help="默认取配置里的 preferred_color，再不行用 RED")
     ap.add_argument("--image", default=None)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--frames", type=int, default=0, help="跑 N 帧后自动退出（冒烟测试用）")
@@ -86,17 +89,23 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = Config.load(args.config)
-    color = args.color.upper()
+    if args.index is None:
+        args.index = cfg.camera.index
+    color = (args.color or cfg.stability.preferred_color or "RED").upper()
+    if color not in cfg.color.ranges_hsv:
+        print("配置里没有颜色 %s，可选：%s" % (color, ", ".join(cfg.color.ranges_hsv)))
+        return 1
     rngs = cfg.color.ranges_hsv.get(color, [(0, 140, 70, 10, 255, 255)])
     r1 = rngs[0]
     r2 = rngs[1] if len(rngs) > 1 else (0, 0, 0, 0, 0, 0)
     p = dict(h1lo=r1[0], smin=r1[1], vmin=r1[2], h1hi=r1[3],
-             h2lo=r2[0], h2hi=r2[3], kernel=3)
+             h2lo=r2[0], h2hi=r2[3], vmax=r1[5], kernel=3)
+    print("调色对象：%s（摄像头 index=%d）" % (color, args.index))
 
     if args.dry_run or args.image:
         img = cv2.imread(args.image) if args.image else None
         if img is None:
-            cap = cv2.VideoCapture(args.index, _backend())
+            cap = cv2.VideoCapture(args.index, _backend(cfg))
             for _ in range(8):
                 cap.read()
             ok, img = cap.read()
@@ -112,7 +121,7 @@ def main() -> int:
         print("预览已保存：%s（%d 个候选，参数 %s）" % (path, int(mask.sum() / 255), p))
         return 0
 
-    cap = cv2.VideoCapture(args.index, _backend())
+    cap = cv2.VideoCapture(args.index, _backend(cfg))
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.camera.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.camera.height)
     if not cap.isOpened():
@@ -127,6 +136,7 @@ def main() -> int:
     cv2.createTrackbar("H2hi", WIN, p["h2hi"], 179, lambda v: None)
     cv2.createTrackbar("Smin", WIN, p["smin"], 255, lambda v: None)
     cv2.createTrackbar("Vmin", WIN, p["vmin"], 255, lambda v: None)
+    cv2.createTrackbar("Vmax", WIN, p["vmax"], 255, lambda v: None)
     cv2.createTrackbar("Kernel", WIN, 3, 15, lambda v: None)
 
     print("按 s 保存，r 恢复默认，q 退出。")
@@ -143,6 +153,7 @@ def main() -> int:
             p["h2hi"] = cv2.getTrackbarPos("H2hi", WIN)
             p["smin"] = cv2.getTrackbarPos("Smin", WIN)
             p["vmin"] = cv2.getTrackbarPos("Vmin", WIN)
+            p["vmax"] = cv2.getTrackbarPos("Vmax", WIN)
             p["kernel"] = max(1, cv2.getTrackbarPos("Kernel", WIN))
             mask = build_mask(frame, color, p)
             cv2.imshow(WIN, render(frame, mask))
@@ -152,16 +163,18 @@ def main() -> int:
             if key in (27, ord("q")):
                 break
             if key == ord("s"):
-                new_ranges = [[p["h1lo"], p["smin"], p["vmin"], p["h1hi"], 255, 255]]
+                new_ranges = [[p["h1lo"], p["smin"], p["vmin"], p["h1hi"], 255, p["vmax"]]]
                 if p["h2hi"] > 0 and p["h2lo"] > 0 and p["h2hi"] >= p["h2lo"]:
-                    new_ranges.append([p["h2lo"], p["smin"], p["vmin"], p["h2hi"], 255, 255])
+                    new_ranges.append([p["h2lo"], p["smin"], p["vmin"],
+                                       p["h2hi"], 255, p["vmax"]])
                 cfg.color.ranges_hsv[color] = new_ranges
                 cfg.color.morph_kernel = p["kernel"]
                 dst = args.save_to or args.config
                 cfg.save(dst)
                 print("已保存到 %s：%s" % (dst, new_ranges))
             if key == ord("r"):
-                defaults = dict(H1lo=0, H1hi=10, H2lo=170, H2hi=179, Smin=120, Vmin=70, Kernel=3)
+                defaults = dict(H1lo=0, H1hi=10, H2lo=170, H2hi=179,
+                                Smin=120, Vmin=70, Vmax=255, Kernel=3)
                 for name, val in defaults.items():
                     cv2.setTrackbarPos(name, WIN, val)
     finally:

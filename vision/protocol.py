@@ -75,6 +75,36 @@ def encode(seq: int, state: State, track_id: Optional[int], cls_name: str,
     return ("$" + payload + "*" + checksum(payload) + "\r\n").encode("ascii")
 
 
+def encode_s(seq: int, yaw_deg: float, pitch_deg: float, err_flags: int = 0) -> bytes:
+    """`$S` 上行回传：STM32 的**实际**编码器角度（0.01°）。
+
+    STM32 通过同一条串口把 `$S` 回给上位机（香橙派），视觉端拿它做两件事：
+        ① 标定链路延时——对比"指令角度序列"和"实际角度序列"的时间差；
+        ② 判断是否到位——打靶时提前关激光，少拖尾。
+    """
+    payload = "S,%d,%d,%d,%d" % (int(seq) & 0xFFFF, _cdeg(yaw_deg),
+                                 _cdeg(pitch_deg), int(err_flags) & 0xFF)
+    return ("$" + payload + "*" + checksum(payload) + "\r\n").encode("ascii")
+
+
+def decode_s(line: str) -> Optional[dict]:
+    """解析 `$S`。不是 `$S` 或校验错就返回 None。"""
+    line = line.strip()
+    if not line.startswith("$") or "*" not in line:
+        return None
+    body, cks = line[1:].rsplit("*", 1)
+    if checksum(body).upper() != cks.strip().upper():
+        return None
+    parts = body.split(",")
+    if parts[0] != "S" or len(parts) != 5:
+        return None
+    try:
+        return {"seq": int(parts[1]), "yaw": int(parts[2]) / 100.0,
+                "pitch": int(parts[3]) / 100.0, "err_flags": int(parts[4])}
+    except ValueError:
+        return None
+
+
 def decode(line: str) -> Optional[dict]:
     """解析一帧。兼容老的 13 字段格式（没有 ex/ey），便于回放旧日志。"""
     line = line.strip()

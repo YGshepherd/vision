@@ -16,12 +16,16 @@
     # 4) 用摄像头现场找纸，而不是用仿真纸面
     run.cmd scripts\\run_mission.py --mode target --detect --index 0
 
+    # 5) 比赛当天：上电标定(≤60 s，规则不计时) → 倒计时 → 执行，全程不按键
+    run.cmd scripts\\run_mission.py --auto --mode target --serial /dev/ttyUSB0
+
 仿真里那个 `虚拟云台` 加了 20 ms 延时、0.007° 微步量化、30 ms 位置环滞后——
 正是这三样让"A=30 mm 的正弦"在闭环下会画歪，所以先看误差有没有过 5 mm 再上硬件。
 """
 from __future__ import annotations
 
 import argparse
+import atexit
 import math
 import os
 import sys
@@ -43,13 +47,20 @@ from vision.targeting import Mount, PaperTargeter      # noqa: E402
 
 
 # ---------------------------------------------------------------- 纸面标定来源
-def detect_calib(cfg: Config, tries: int = 40, show: bool = False):
-    """开摄像头连拍若干帧，挑一张检测得最稳的纸。show=True 时边找边显示画面。"""
+def detect_calib(cfg: Config, tries: int = 40, show: bool = False, undistort=None):
+    """开摄像头连拍若干帧，挑一张检测得最稳的纸。show=True 时边找边显示画面。
+
+    undistort 传 CameraCalib 时会先去掉镜头畸变再检测——广角镜头（92°）
+    画面边缘的直线是弯的，不去畸变量出来的角点会偏。
+    """
     from vision.pipeline import open_camera
 
     cap = open_camera(cfg)
     if not cap.isOpened():
         raise SystemExit("打不开摄像头")
+    print("找纸用的摄像头：index=%d  %dx%d  backend=%s"
+          % (cfg.camera.index, cfg.camera.width, cfg.camera.height,
+             cfg.camera.backend))
     best, best_score = None, -1e9
     win = "找靶纸（对准后等它自动锁定，q 退出）"
     try:
@@ -58,6 +69,8 @@ def detect_calib(cfg: Config, tries: int = 40, show: bool = False):
             if not ok or frame is None:
                 continue
             frame = apply_flip(frame, cfg.camera.flip)
+            if undistort is not None:
+                frame = undistort.undistort(frame)
             calib, info = detect_paper(frame, cfg.paper)
             if calib is not None:
                 score = info.get("score", 0.0) - info.get("reproj_mm", 0.0) * 10
@@ -85,6 +98,53 @@ def detect_calib(cfg: Config, tries: int = 40, show: bool = False):
     if best is None:
         raise SystemExit("没检测到靶纸：把黑框 A4 放进画面，别过曝")
     return best
+
+
+def wait_paper(view, timeout_s: float = 60.0, confirm: int = 5,
+               max_jump_px: float = 2.0, reproj_mm: float = 3.0):
+    """在实时画面里等靶纸被「连续稳定」检出，返回 (calib, 用时秒)。
+
+    为什么不单帧检出就开画：单帧可能正好赶上反光或抖动，角点偏几个像素，
+    整张纸的坐标就跟着歪，四点打靶直接压线。
+    要求连续 confirm 帧角点几乎不动（<max_jump_px），才算真锁住。
+
+    规则允许上电后一次性标定 ≤60 s 且不计入测试时间，所以这里可以从容地等。
+    """
+    t0 = time.perf_counter()
+    streak = 0
+    prev_obj, prev_cur = None, None
+    last_report = 0.0
+    while True:
+        dt = time.perf_counter() - t0
+        if dt > timeout_s or view.quit_pressed:
+            return None, dt
+        calib = view.paper
+        if calib is None:
+            streak = 0
+            prev_obj, prev_cur = None, None
+        elif calib is not prev_obj:            # 只对"新的一帧检测结果"计数
+            cur = np.asarray(calib.corners, dtype=np.float64)
+            jump = 0.0 if prev_cur is None else float(np.abs(cur - prev_cur).max())
+            if view.info.get("reproj_mm", 9e9) > reproj_mm:
+                streak = 0                     # 这张四边形不像纸，重新数
+            elif prev_cur is not None and jump > max_jump_px:
+                streak = 1                     # 角点在跳，重新数
+            else:
+                streak += 1
+            prev_obj, prev_cur = calib, cur
+            if streak >= confirm:
+                return calib, dt
+        view.set_text([
+            "标定中 %.1f s / %.0f s" % (dt, timeout_s),
+            "连续稳定 %d/%d 帧" % (streak, confirm),
+            "把黑框放满画面，别反光",
+        ])
+        if dt - last_report >= 2.0:
+            last_report = dt
+            print("  标定中 %.1f s：连续稳定 %d/%d 帧%s"
+                  % (dt, streak, confirm,
+                     "" if calib is not None else "（还没看到靶纸）"))
+        time.sleep(0.02)
 
 
 # ---------------------------------------------------------------- 结果分析
@@ -128,32 +188,84 @@ def main() -> int:
     ap.add_argument("--cycles", type=int, default=2)
     ap.add_argument("--dwell", type=float, default=0.25, help="打靶每点停留 s（≥0.2 且 <0.5）")
     ap.add_argument("--travel", type=float, default=0.35, help="打靶两点之间移动 s")
-    ap.add_argument("--hfov", type=float, default=62.0, help="摄像头水平视场角")
+    ap.add_argument("--hfov", type=float, default=None,
+                    help="水平视场角；默认用配置里的 control.hfov_deg（现场实测值）")
     ap.add_argument("--rate", type=float, default=100.0, help="下发给下位机的频率 Hz")
     ap.add_argument("--approach", type=float, default=0.6, help="起步缓入 s")
     ap.add_argument("--lead-in", type=float, default=0.35,
                     help="绘图前激光关闭的预跑时间 s（让云台先匀速）")
     ap.add_argument("--lead", type=float, default=0.05,
                     help="时间前馈 s，补偿链路延时（默认 50 ms）")
-    ap.add_argument("--delay", type=float, default=0.0, help="按下执行前等几秒")
+    ap.add_argument("--auto", action="store_true",
+                    help="比赛自动流程：上电标定(≤60 s，规则不计时) → 倒计时 → 执行，全程不按键")
+    ap.add_argument("--calib-timeout", type=float, default=60.0,
+                    help="自动标定最多等多少秒（规则允许 60 s 且不计入测试时间）")
+    ap.add_argument("--calib-confirm", type=int, default=5,
+                    help="连续多少帧角点几乎不动才认为锁定（防单帧抖动的假检出）")
+    ap.add_argument("--delay", type=float, default=None,
+                    help="开始前倒计时 s；--auto 时默认 3，否则 0")
     ap.add_argument("--sim", action="store_true", help="虚拟云台仿真（不接硬件）")
     ap.add_argument("--record", action="store_true", help="只记录不发送")
     ap.add_argument("--serial", default="", help="真实串口，如 COM3")
     ap.add_argument("--detect", action="store_true", help="用摄像头现场检测靶纸")
     ap.add_argument("--no-show", action="store_true", help="不开预览窗口")
-    ap.add_argument("--index", type=int, default=0)
+    ap.add_argument("--index", type=int, default=None,
+                    help="摄像头编号；默认用配置里的（外接那台），一般不用给")
     ap.add_argument("--config", default=os.path.join(ROOT, "config", "default.json"))
     args = ap.parse_args()
+    if args.delay is None:
+        # 自动模式给 3 s 倒计时：裁判据此掐表；手动调试不耽误时间
+        args.delay = 3.0 if args.auto else 0.0
+    if args.auto:
+        args.detect = True      # 自动模式必须现场找纸，不然没有坐标可打
 
     cfg = Config.load(args.config)
     paper = cfg.paper
 
+    # 标定文件在找纸之前就要加载：有内参的话，检测前要先去掉镜头畸变，
+    # 否则量出来的角点坐标和后面的角度换算用的不是同一套几何。
+    from vision.calib import CalibFile
+
+    cfg_w, cfg_h = cfg.camera.width, cfg.camera.height
+    calib_file = CalibFile.load(os.path.join(ROOT, "config", "calib.json"))
+    cam = calib_file.camera
+    has_intr = (cam.rms > 0.0 and np.asarray(cam.mtx).shape == (3, 3)
+                and tuple(cam.size) == (cfg_w, cfg_h))
+    undist = cam if has_intr and args.detect else None
+
+    if args.index is not None:          # 只在显式指定时才覆盖配置（要在开摄像头之前）
+        cfg.camera.index = args.index
+
+    # 预览窗口从标定阶段就开着，一路用到播放结束：
+    # 裁判看到的是同一个画面（标定中 → 倒计时 → 打靶），不用猜程序在干什么。
+    view = None
+    if not args.no_show:
+        view = LiveView(cfg, title="视觉 - 打靶/绘图", paper_every=2, undistort=undist)
+        if not view.start():
+            print("预览窗口没起来：%s（继续跑，只是看不到画面）" % view.error)
+            view = None
+        else:
+            # 标定超时/异常退出也要先把预览线程收干净，
+            # 否则 Python 直接 teardown daemon 线程，OpenCV 会 "terminate called" core dump。
+            atexit.register(view.stop)
+
     # ---- 纸面标定 ----
     if args.detect:
-        cfg.camera.index = args.index
-        calib = detect_calib(cfg, show=not args.no_show)
-        print("摄像头检测到靶纸：重投影 %.2f mm，quad=%s"
-              % (calib.reproj_err_mm, np.round(calib.corners, 1).tolist()))
+        if view is not None:
+            # 有窗口时从实时流里锁定：不用开两次摄像头，而且裁判能看到过程
+            tmo = args.calib_timeout if args.auto else 20.0   # 手动调试不用等满 60 s
+            calib, el = wait_paper(view, timeout_s=tmo,
+                                   confirm=args.calib_confirm)
+            if calib is None:
+                raise SystemExit("标定超时（%.0f s 没锁住靶纸）："
+                                 "检查黑框是否完整、有没有过曝" % tmo)
+            print("标定完成：用时 %.1f s，重投影 %.2f mm，quad=%s"
+                  % (el, calib.reproj_err_mm, np.round(calib.corners, 1).tolist()))
+            view.paper_every = 6        # 锁完降频，别跟 100 Hz 播放抢 CPU
+        else:
+            calib = detect_calib(cfg, show=False, undistort=undist)
+            print("摄像头检测到靶纸：重投影 %.2f mm，quad=%s"
+                  % (calib.reproj_err_mm, np.round(calib.corners, 1).tolist()))
         w = cfg.camera.width
         h = cfg.camera.height
     else:
@@ -161,9 +273,28 @@ def main() -> int:
         w, h = 1280, 720
         print("使用仿真纸面（1.5 m 外、略微斜看）")
 
-    mount = Mount.from_fov(w, h, args.hfov)
-    targeter = PaperTargeter(calib, mount, calib_file=None)
+    # ---- 相机模型：有内参就用内参，没有才退回视场角估算 ----
+    if has_intr:
+        mount = Mount.from_intrinsics(cam.mtx)
+        print("相机模型：棋盘格内参 fx=%.1f fy=%.1f cx=%.1f cy=%.1f（RMS %.2f px）"
+              % (mount.fx, mount.fy, mount.cx, mount.cy, cam.rms))
+    else:
+        hfov = args.hfov if args.hfov else cfg.control.hfov_deg
+        if not args.hfov and abs(hfov - 62.0) < 1e-6:
+            print("⚠ control.hfov_deg 还是默认 62°，先跑：")
+            print("   ./run.sh scripts/measure_fov.py --dist 1500 --save")
+        mount = Mount.from_fov(w, h, hfov)
+        print("相机模型：视场角估算 水平 %.1f°（fx=%.0f fy=%.0f）；"
+              "想更准就做一遍内参标定" % (hfov, mount.fx, mount.fy))
+
+    # 把 calib.json 传进去：激光同轴偏差和网格补偿才会生效
+    targeter = PaperTargeter(calib, mount, calib_file=calib_file)
     targeter.set_paper_cfg(paper)
+    if calib_file.laser.residual_px or calib_file.laser.dyaw_deg or calib_file.laser.dpitch_deg:
+        print("激光同轴偏差：yaw %+.3f°  pitch %+.3f°" %
+              (calib_file.laser.dyaw_deg, calib_file.laser.dpitch_deg))
+    if getattr(calib_file.grid, "ready", False):
+        print("网格补偿：已启用")
 
     # ---- 生成并编译轨迹 ----
     plan = mission.make_plan(args.mode, paper, amplitude_mm=args.amplitude,
@@ -202,20 +333,15 @@ def main() -> int:
         sink = gcode.RecordSink()
         print("只记录不发送（%d Hz）" % args.rate)
 
+    # 倒计时由下面那个循环带着画面一起做，这里不能再加一遍 start_delay_s，
+    # 否则 3 s 会等两次，"实际耗时"也会多出 3 s。
     runner = mission.MissionRunner(compiled, sink, rate_hz=args.rate,
-                                   start_delay_s=args.delay, lead_s=args.lead)
+                                   start_delay_s=0.0, lead_s=args.lead)
 
-    # 预览窗口：独立线程读摄像头，不参与 100 Hz 播放，慢了也不影响时序。
-    # 画面中心的黄色十字就是激光光轴方向，可以直接看云台跟没跟上。
-    view = None
-    if not args.no_show:
-        view = LiveView(cfg, title="视觉 - %s" % plan.name, paper_every=6)
-        if view.start():
-            view.set_text(["准备", "激光 %s" % ("亮" if sink.ok else "?")])
-            print("预览窗口已打开（画面里按 q 只关预览，不打断播放）")
-        else:
-            print("预览窗口没起来：%s（继续跑）" % view.error)
-            view = None
+    # 预览窗口在标定阶段就建好了（独立线程读摄像头，不参与 100 Hz 播放，
+    # 慢了也不影响时序）。画面中心的黄色十字就是激光光轴方向。
+    if view is not None:
+        view.set_text(["就绪：%s" % plan.name, "激光 %s" % ("可发" if sink.ok else "未连接")])
 
     def on_frame(t, yaw, pitch, laser):
         if view is None:
@@ -228,19 +354,20 @@ def main() -> int:
         ])
 
     if args.delay > 0:
-        for s in range(int(args.delay), 0, -1):
+        for s in range(int(math.ceil(args.delay)), 0, -1):
             print("  %d..." % s, end="", flush=True)
             if view is not None:
-                view.set_text(["准备 %d s" % s])
+                view.set_text(["标定完成 ✓", "倒计时 %d" % s, "马上开始，别碰小车"])
             time.sleep(1.0)
         print()
+    print("===== 开始（裁判从这里计时）=====", flush=True)
 
     t0 = time.perf_counter()
     stats = runner.run(on_frame=on_frame)
     dt = time.perf_counter() - t0          # 只算播放本身，别把关窗口的时间算进去
     if view is not None:
-        view.set_text(["完成"])
-        time.sleep(0.3)
+        view.set_text(["完成", "%.2f s / 计划 %.2f s" % (dt, compiled.duration)])
+        time.sleep(1.5 if args.auto else 0.3)   # 让裁判看清结果再关窗
         view.stop()
     print("-" * 66)
     print("播放完成：%d 帧 / 计划 %.2f s / 实际 %.2f s（迟到 %d 帧）"

@@ -17,6 +17,9 @@ out/expo_*.jpg
 out/snap_*.jpg
 out/external_cam*.jpg
 out/after_lock.jpg
+out/live_*.jpg
+out/tune_preview.jpg
+out/paper_far*.jpg
 
 # 编辑器
 .idea/

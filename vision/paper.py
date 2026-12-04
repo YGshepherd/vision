@@ -47,13 +47,23 @@ class PaperCalib:
 
 
 def paper_corner_mm(cfg: PaperCfg) -> np.ndarray:
-    """四个内角在纸面坐标系里的理论位置（mm，原点纸中心，y 向上）。"""
+    """四个内角在纸面坐标系里的理论位置（mm，原点纸中心，y 向上）。
+
+    数组顺序 = 图像的 左上/右上/右下/左下，和 order_quad() 一一对应，
+    单应就是用这个顺序解出来的，**不要改顺序**。
+
+    角点编号按赛题图 2：竖放、y 朝上时
+        P4 左上    P3 右上
+        P1 左下    P2 右下
+    也就是 P1→P2→P3→P4 是逆时针（左下→右下→右上→左上）。
+    打靶的下发顺序在 mission.make_plan() 里换算，见那里的 P_ORDER。
+    """
     w, h, m = cfg.paper_w_mm / 2.0, cfg.paper_h_mm / 2.0, cfg.border_mm
     return np.array([
-        [-w + m,  h - m],   # P1 左上
-        [ w - m,  h - m],   # P2 右上
-        [ w - m, -h + m],   # P3 右下
-        [-w + m, -h + m],   # P4 左下
+        [-w + m,  h - m],   # 左上 = P4
+        [ w - m,  h - m],   # 右上 = P3
+        [ w - m, -h + m],   # 右下 = P2
+        [-w + m, -h + m],   # 左下 = P1
     ], dtype=np.float64)
 
 
@@ -128,21 +138,71 @@ def _quad_from_contour(cnt: np.ndarray, eps_ratio: float) -> Optional[np.ndarray
     return cv2.boxPoints(rect).astype(np.float64)
 
 
-def _band_means(gray: np.ndarray, quad: np.ndarray) -> Tuple[float, float]:
-    """内圈（纸面）与外圈（黑胶布）的平均灰度。
+def _band_means(gray: np.ndarray, quad: np.ndarray,
+                cfg: PaperCfg) -> Tuple[float, float]:
+    """返回 (纸面平均灰度, 黑胶布平均灰度)。
 
     这是判"是不是靶纸"的关键：透视会让长宽比变得不可靠，
-    但"里面亮、外面黑"这个物理事实在任何视角下都成立。
+    但"里面亮、外面一圈黑"这个物理事实在任何视角下都成立。
+
+    采样带宽度**必须按物理尺寸换算**，不能用固定像素：
+    10 mm 胶布在 0.5 m 处有 20 多像素厚，在赛规的 1.5 m 处只有 7 像素。
+    用固定 17/31 像素的核，远距离会把背景当成胶布量，判据就废了。
+
+    只在四边形外接框附近做运算（不再对整幅 1280×720 做大核形态学）：
+    候选一多，全图大核腐蚀能把帧率从 30 拖到 22。
     """
-    h, w = gray.shape[:2]
-    m = np.zeros((h, w), np.uint8)
-    cv2.fillPoly(m, [quad.astype(np.int32)], 255)
-    inner = cv2.erode(m, np.ones((17, 17), np.uint8))
-    outer = cv2.dilate(m, np.ones((31, 31), np.uint8))
-    ring = cv2.subtract(outer, cv2.dilate(m, np.ones((13, 13), np.uint8)))
-    inside = float(cv2.mean(gray, mask=inner)[0]) if inner.any() else 0.0
-    outside = float(cv2.mean(gray, mask=ring)[0]) if ring.any() else 255.0
-    return inside, outside
+    d = lambda a, b: float(np.linalg.norm(quad[a] - quad[b]))
+    w_px = 0.5 * (d(0, 1) + d(3, 2))
+    h_px = 0.5 * (d(1, 2) + d(0, 3))
+    inner_w_mm = max(1.0, cfg.paper_w_mm - 2.0 * cfg.border_mm)
+    inner_h_mm = max(1.0, cfg.paper_h_mm - 2.0 * cfg.border_mm)
+    px_per_mm = min(w_px / inner_w_mm, h_px / inner_h_mm)
+    tape_px = min(80.0, max(2.0, cfg.border_mm * px_per_mm))
+
+    k_in = max(2, int(round(0.30 * tape_px)))          # 避开纸与胶布的交界
+    k_out = max(k_in + 2, int(round(0.85 * tape_px)))  # 不越出胶布外沿
+    ki, ko = 2 * k_in + 1, 2 * k_out + 1
+
+    # 只在四边形外接框 + 一点余量上运算
+    x0 = int(max(0, np.floor(quad[:, 0].min()) - ko - 2))
+    x1 = int(min(gray.shape[1], np.ceil(quad[:, 0].max()) + ko + 2))
+    y0 = int(max(0, np.floor(quad[:, 1].min()) - ko - 2))
+    y1 = int(min(gray.shape[0], np.ceil(quad[:, 1].max()) + ko + 2))
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return 0.0, 255.0
+    sub = gray[y0:y1, x0:x1]
+    q = quad - np.array([x0, y0], dtype=np.float64)
+
+    m = np.zeros(sub.shape[:2], np.uint8)
+    cv2.fillPoly(m, [q.astype(np.int32)], 255)
+    inner = cv2.erode(m, np.ones((ki, ki), np.uint8))
+    ring = cv2.subtract(cv2.dilate(m, np.ones((ko, ko), np.uint8)),
+                        cv2.dilate(m, np.ones((ki, ki), np.uint8)))
+    inside = float(cv2.mean(sub, mask=inner)[0]) if inner.any() else 0.0
+    tape = float(cv2.mean(sub, mask=ring)[0]) if ring.any() else 255.0
+    return inside, tape
+
+
+def _quad_aspect(quad: np.ndarray) -> float:
+    """四边形长宽比（用对边平均值，抗透视）。顺序 TL,TR,BR,BL。"""
+    d = lambda a, b: float(np.linalg.norm(quad[a] - quad[b]))
+    w = 0.5 * (d(0, 1) + d(3, 2))
+    h = 0.5 * (d(1, 2) + d(0, 3))
+    return w / max(h, 1e-6)
+
+
+def _aspect_ok(aspect: float, cfg: PaperCfg) -> bool:
+    """长宽比要对得上「内框」而不是整张纸。
+
+    检测用的 quad 是黑胶布的内边界，所以基准是
+    (210-2×10) : (297-2×10) = 190:277 ≈ 0.686，横放取倒数 1.458。
+    """
+    iw = max(1.0, cfg.paper_w_mm - 2.0 * cfg.border_mm)
+    ih = max(1.0, cfg.paper_h_mm - 2.0 * cfg.border_mm)
+    r = iw / ih
+    tol = max(0.02, cfg.aspect_tol)
+    return any(abs(aspect - t) <= tol * t for t in (r, 1.0 / r))
 
 
 def detect_paper(frame: np.ndarray, cfg: PaperCfg) -> Tuple[Optional[PaperCalib], Dict]:
@@ -165,22 +225,45 @@ def detect_paper(frame: np.ndarray, cfg: PaperCfg) -> Tuple[Optional[PaperCalib]
     frame_area = float(h * w)
     best = None          # (score, -area, quad, detail)
     rejected = []
-    for i, cnt in enumerate(contours):
-        if hierarchy[0][i][2] < 0:      # 只关心带内孔的轮廓（黑框是个环）
-            continue
-        child = contours[hierarchy[0][i][2]]
+
+    # 遍历每个暗区的**所有**内孔（原来只看第一个子轮廓 hierarchy[0][i][2]，
+    # 一旦胶布和地面阴影连成一片，纸的内框就会是那个大暗区的第 N 个洞，
+    # 永远轮不到，实测就是这么漏检的）。
+    # 这里把孔当作"纸面区域"，再验证孔外一圈是不是黑胶布——即"直接找黑胶布"。
+    holes = []
+    for i in range(len(contours)):
+        ch = hierarchy[0][i][2]
+        while ch >= 0:
+            holes.append(ch)
+            ch = hierarchy[0][ch][0]      # 下一个兄弟 = 同一暗区的下一个洞
+
+    for idx in holes:
+        child = contours[idx]
         area = cv2.contourArea(child)
         if area < cfg.min_area_ratio * frame_area:
+            continue
+        if area > cfg.max_area_ratio * frame_area:
             continue
         quad = _quad_from_contour(child, 0.02)
         if quad is None:
             continue
         quad = order_quad(quad)
-        inside, outside = _band_means(gray, quad)
-        score = inside - outside
-        detail = {"inside": round(inside, 1), "outside": round(outside, 1),
-                  "score": round(score, 1), "area_ratio": round(area / frame_area, 3)}
+        aspect = _quad_aspect(quad)
+        detail = {"area_ratio": round(area / frame_area, 3),
+                  "aspect": round(aspect, 3)}
+        # 长宽比是最便宜的筛子，放在形态学采样之前：候选一多，
+        # 每个都做大核腐蚀会让帧率明显下降。
+        if not _aspect_ok(aspect, cfg):
+            detail["reject"] = "长宽比 %.2f 不像 A4" % aspect
+            rejected.append(detail)
+            continue
+        inside, tape = _band_means(gray, quad, cfg)
+        score = inside - tape
+        detail.update({"inside": round(inside, 1), "tape": round(tape, 1),
+                       "score": round(score, 1)})
         if inside < cfg.paper_min_brightness or score < cfg.min_contrast:
+            detail["reject"] = "里面不够亮/胶布不够黑（内部 %.0f 胶布 %.0f 差 %.0f）" % (
+                inside, tape, score)
             rejected.append(detail)
             continue
         key = (score, -area)

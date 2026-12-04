@@ -24,6 +24,11 @@ from .config import PaperCfg
 from .targeting import PaperTargeter
 from .trajectory import Plan, circle_plan, sine_plan, target_points
 
+# 赛题图 2 的角点编号从「左下」起：P1 左下、P2 右下、P3 右上、P4 左上。
+# paper_corner_mm() 是按图像顺序 左上/右上/右下/左下 返回的（单应要用那个顺序），
+# 所以打靶下发前在这里换一次编号——顺序错了裁判看到的是反着打的。
+P_ORDER = (3, 2, 1, 0)
+
 
 @dataclass
 class Compiled:
@@ -144,7 +149,10 @@ def make_plan(mode: str, paper: PaperCfg, amplitude_mm: float = 20.0,
 
     m = mode.lower()
     if m in ("target", "targets", "dart"):
-        return target_points(paper_corner_mm(paper), dwell_s=dwell_s, travel_s=travel_s)
+        # 赛题图 2 的编号：P1 左下 → P2 右下 → P3 右上 → P4 左上（逆时针）。
+        # paper_corner_mm() 返回的是 左上,右上,右下,左下，按 P_ORDER 取就是 P1..P4。
+        return target_points(paper_corner_mm(paper)[list(P_ORDER)],
+                             dwell_s=dwell_s, travel_s=travel_s)
     if m == "sine":
         return sine_plan(amplitude_mm, period_s, cycles=cycles, lead_in_s=lead_in_s)
     if m == "circle":
