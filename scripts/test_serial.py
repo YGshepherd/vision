@@ -8,7 +8,7 @@
 
     ② 接上下位机，看它会不会解析
        run.cmd scripts\\test_serial.py --port COM8
-       期望：要么下位机回显调试信息（能看到它解析出的角度），
+       期望：要么收到 `$S` 状态帧（能看到它解析成功的帧数），
              要么什么都没回（说明它只收不发，也算正常）。
 
 帧不是随便造的，就是当天要发的那批——用仿真纸面跑一遍打靶轨迹，
@@ -25,7 +25,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from vision import gcode, mission                        # noqa: E402
+from vision import gcode, mission, protocol               # noqa: E402
 from vision.config import Config                          # noqa: E402
 from vision.paper import synthetic_paper                  # noqa: E402
 from vision.targeting import Mount, PaperTargeter         # noqa: E402
@@ -52,6 +52,8 @@ class Reader(threading.Thread):
         self.frames = 0
         self.bad = 0
         self.texts = []
+        self.status = []          # 收到的 $S 状态帧，按顺序
+        self.status_raw = []      # 对应的原文，出问题时好对照
         self._buf = b""
 
     def run(self) -> None:
@@ -75,8 +77,61 @@ class Reader(threading.Thread):
                     if gcode.decode_g(text) is not None:
                         self.frames += 1
                         self.texts.append(text)
-                    else:
-                        self.bad += 1
+                        continue
+                    parsed = protocol.decode_s(text)
+                    if parsed is not None:
+                        self.status.append(parsed)
+                        self.status_raw.append(text)
+                        continue
+                    self.bad += 1
+
+
+def report_status(status, sent_count, raw=None):
+    """把 `$S` 状态帧翻译成"下位机到底解析成功没有"。
+
+    返回 True=正常 / False=对不上 / None=看不出来（没回传或只有 v1 格式）。
+    raw 是收到的原文，对不上时打出来——字段顺序和文档不一致时一眼能看出来。
+    """
+    status = [s for s in (status or []) if s]      # 收线程里可能的 None 先滤掉
+    if not status:
+        print("· 没收到 $S —— 下位机未实现回传（只收不发也算正常）")
+        return None
+
+    first, last = status[0], status[-1]
+    print("-" * 62)
+    print("$S 状态帧 %d 条，格式 v%d" % (len(status), last["version"]))
+
+    if last["version"] < 2:
+        print("  v1 只回角度：yaw %.2f° pitch %.2f°"
+              % (last["yaw"], last["pitch"]))
+        print("  没有计数就判断不了解析结果，要让下位机按 v2 发（见对接文档 §5）")
+        return None
+
+    print("  rx_ok      %d → %d（本次 +%d，我发了 %d 帧）"
+          % (first["rx_ok"], last["rx_ok"],
+             last["rx_ok"] - first["rx_ok"], sent_count))
+    print("  rx_err     %d → %d" % (first["rx_err"], last["rx_err"]))
+    print("  last_g_seq %d，flags 0x%02X（%s）"
+          % (last["last_g_seq"], last["flags"],
+             protocol.describe_s_flags(last["flags"])))
+
+    if not sent_count:
+        return None
+
+    expect = (sent_count - 1) & 0xFFFF
+    if last["last_g_seq"] == expect:
+        print("  ✓ 解析正常：它解析到的最后一帧正是我发的最后一帧（seq=%d）" % expect)
+        return True
+
+    print("  ✗ 对不上：我最后发的是 seq=%d，它最后解析到的是 %d"
+          % (expect, last["last_g_seq"]))
+    if last["rx_err"] > first["rx_err"]:
+        print("    rx_err 在涨 → 收到了但校验/格式错，查校验和算法和 $ * \\n 格式")
+    else:
+        print("    rx_err 没涨 → 大概率根本没收到，查波特率、共地、TX/RX 是否交叉")
+    if raw:
+        print("    最近一帧原文：%s" % raw[-1])
+    return False
 
 
 def main() -> int:
@@ -154,8 +209,8 @@ def main() -> int:
     print("-" * 62)
     print("发出 %d 帧 / %.2f s（实际 %.0f Hz，迟到 %d）"
           % (len(sent), elapsed, len(sent) / max(1e-6, elapsed), late))
-    print("收到 %d 行，其中 $G 有效帧 %d，校验错 %d"
-          % (reader.lines, reader.frames, reader.bad))
+    print("收到 %d 行：$G %d 帧，$S 状态 %d 条，坏帧 %d"
+          % (reader.lines, reader.frames, len(reader.status), reader.bad))
 
     ok = True
     if args.loopback:
@@ -174,10 +229,11 @@ def main() -> int:
     else:
         if reader.lines == 0:
             print("· 下位机没回任何字节（只收不发，正常）")
-        elif reader.frames == 0:
-            print("· 回了几行但没有合法 $G 帧，确认它不是在回显调试文字")
         else:
-            print("· 下位机回了 %d 帧 $G（回显/转发），内容可对照上面样例" % reader.frames)
+            if report_status(reader.status, len(sent), reader.status_raw) is False:
+                ok = False
+            if reader.frames:
+                print("· 另外回了 %d 帧 $G（回显/转发）" % reader.frames)
 
     print("样例帧：%s" % sent[len(sent) // 2] if sent else "无")
     return 0 if ok else 1

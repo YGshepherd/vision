@@ -88,7 +88,16 @@ def encode_s(seq: int, yaw_deg: float, pitch_deg: float, err_flags: int = 0) -> 
 
 
 def decode_s(line: str) -> Optional[dict]:
-    """解析 `$S`。不是 `$S` 或校验错就返回 None。"""
+    """解析 `$S` 上行帧。不是 `$S` 或校验错就返回 None。
+
+    两种格式都认（下位机可能是早先的 v1，也可能是带计数的 v2）：
+
+        v1: $S,seq,yaw_cdeg,pitch_cdeg,err_flags
+        v2: $S,seq,yaw_cdeg,pitch_cdeg,rx_ok,rx_err,last_g_seq,flags
+
+    v2 是给联调用的。v1 只能回角度，回答不了"你到底解析成功没有"；
+    v2 带了 rx_ok / last_g_seq，上位机拿这两个数就能算出丢帧率。
+    """
     line = line.strip()
     if not line.startswith("$") or "*" not in line:
         return None
@@ -96,13 +105,46 @@ def decode_s(line: str) -> Optional[dict]:
     if checksum(body).upper() != cks.strip().upper():
         return None
     parts = body.split(",")
-    if parts[0] != "S" or len(parts) != 5:
+    if parts[0] != "S" or len(parts) not in (5, 8):
         return None
     try:
-        return {"seq": int(parts[1]), "yaw": int(parts[2]) / 100.0,
-                "pitch": int(parts[3]) / 100.0, "err_flags": int(parts[4])}
+        out = {
+            "seq": int(parts[1]) & 0xFFFF,
+            "yaw": int(parts[2]) / 100.0,
+            "pitch": int(parts[3]) / 100.0,
+            "version": 1 if len(parts) == 5 else 2,
+        }
+        if out["version"] == 1:
+            out["err_flags"] = int(parts[4])
+            out["flags"] = out["err_flags"]
+            out["rx_ok"] = None
+            out["rx_err"] = None
+            out["last_g_seq"] = None
+        else:
+            out["rx_ok"] = int(parts[4])
+            out["rx_err"] = int(parts[5])
+            out["last_g_seq"] = int(parts[6]) & 0xFFFF
+            out["flags"] = int(parts[7])
+            out["err_flags"] = out["flags"]
     except ValueError:
         return None
+    return out
+
+
+S_FLAGS = (
+    (0x01, "云台就绪"),
+    (0x02, "激光亮"),
+    (0x04, "接收溢出"),
+    (0x08, "串口错误"),
+    (0x10, "键盘就绪"),
+    (0x20, "CAN 活跃"),
+)
+
+
+def describe_s_flags(flags: int) -> str:
+    """把 `$S` 的 flags 位翻译成人话，终端里直接看得懂。"""
+    names = [text for bit, text in S_FLAGS if flags & bit]
+    return " ".join(names) if names else "无"
 
 
 def encode_k(seq: int, mode: int, a_mm: int = 0, t_ms: int = 0, r_mm: int = 0,
