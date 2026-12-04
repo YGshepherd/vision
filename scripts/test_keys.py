@@ -67,6 +67,28 @@ def main() -> int:
     check(protocol.decode_k("$K,1,2,25*XX") is None, "字段数不对被丢")
     check(protocol.decode_k("$V,1,4,7,a,RED,1,2,3,4,5,6,7,8,1*00") is None, "不是 $K 的帧被丢")
 
+    # ---------- B2 交叉验证：C 侧 keypad.c 实际打出来的帧 ----------
+    # 这几条是 firmware/test_keypad.c 跑出来的原文，直接用 Python 解析，
+    # 确认两边拼帧/拆帧的格式真的是同一套（不是各写各的）。
+    c_frames = [
+        ("$K,1,1,0,0,0,0*4B", dict(mode=1, a_mm=0, t_ms=0, r_mm=0, complete=False)),
+        ("$K,2,1,0,0,0,1*49", dict(mode=1, a_mm=0, t_ms=0, r_mm=0, complete=True)),
+        ("$K,3,2,25,0,0,0*7D", dict(mode=2, a_mm=25, t_ms=0, r_mm=0, complete=False)),
+        ("$K,5,2,25,1500,0,0*4F", dict(mode=2, a_mm=25, t_ms=1500, r_mm=0, complete=False)),
+        ("$K,6,2,25,1500,0,1*4D", dict(mode=2, a_mm=25, t_ms=1500, r_mm=0, complete=True)),
+        ("$K,4,3,0,0,50,1*78", dict(mode=3, a_mm=0, t_ms=0, r_mm=50, complete=True)),
+    ]
+    bad = []
+    for text, want in c_frames:
+        k = protocol.decode_k(text)
+        if k is None:
+            bad.append(text + " 解析失败")
+            continue
+        for key, val in want.items():
+            if k[key] != val:
+                bad.append("%s: %s 应为 %s" % (text, key, val))
+    check(not bad, "C 侧打出的帧 Python 认", "; ".join(bad[:2]))
+
     # ---------- C 只认完整帧 ----------
     stream = b"".join([
         protocol.encode_k(1, 2, 25, 0, 0, complete=False),        # 正在输 A

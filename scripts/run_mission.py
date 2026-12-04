@@ -390,8 +390,13 @@ def main() -> int:
             raise SystemExit("--wait-key 要和 --serial 一起用：按键在下位机，经同一条串口回传")
         try:
             import serial
-            ser = serial.Serial(args.serial, cfg.serial.baud,
-                                timeout=0.05, write_timeout=0.02)
+            # "://" 是 pyserial 的虚拟口（loop:// 等），调试时不用接硬件
+            if "://" in args.serial:
+                ser = serial.serial_for_url(args.serial, cfg.serial.baud,
+                                            timeout=0.05, write_timeout=0.02)
+            else:
+                ser = serial.Serial(args.serial, cfg.serial.baud,
+                                    timeout=0.05, write_timeout=0.02)
         except Exception as exc:
             raise SystemExit("串口打不开：%s: %s" % (type(exc).__name__, exc))
         print("等车上按键：1 打靶 / 2 正弦 / 3 画圆 / 4 循迹，输完按 * 开始")
