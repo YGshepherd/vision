@@ -97,13 +97,20 @@ class RecordSink(Sink):
 
 
 class SerialSink(Sink):
-    """真串口。写失败只置 ok=False，绝不抛异常打断绘图。"""
+    """真串口。写失败只置 ok=False，绝不抛异常打断绘图。
 
-    def __init__(self, port: str, baud: int = 115200) -> None:
+    ser 可以传一个**已经打开**的句柄：`--wait-key` 模式下要先在同一个串口上
+    读 `$K`（按键），读完直接拿这个句柄继续发 `$G`，免得关了再开丢帧。
+    """
+
+    def __init__(self, port: str, baud: int = 115200, ser=None) -> None:
         self.port, self.baud = port, baud
-        self._ser = None
+        self._ser = ser
 
     def open(self) -> bool:
+        if self._ser is not None:          # 句柄是外面传进来的，已经开好了
+            self.ok = True
+            return True
         try:
             import serial
             self._ser = serial.Serial(self.port, self.baud, timeout=0, write_timeout=0.02)

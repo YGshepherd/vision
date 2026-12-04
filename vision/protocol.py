@@ -105,8 +105,49 @@ def decode_s(line: str) -> Optional[dict]:
         return None
 
 
+def encode_k(seq: int, mode: int, a_mm: int = 0, t_ms: int = 0, r_mm: int = 0,
+             complete: bool = False, cleared: bool = False) -> bytes:
+    """`$K` 上行：车上按键选的任务和参数（F407 → 上位机）。
+
+    为什么要有这条帧：赛题要求**模式必须由车上按键切换**，但 A/T/R 三个参数
+    是喂给视觉的（视觉要按它编译轨迹）。按键在下位机、参数在上位机，中间就需要
+    这么一行 ASCII 把它们接起来。
+
+    下位机每 500 ms 补发一次，直到看见第一帧 `$G`（说明上位机已经开始执行），
+    这样上位机哪怕晚启动几秒也不会漏掉按键结果。
+
+        $K,seq,mode,a_mm,t_ms,r_mm,flags*XX
+        flags bit0=1 参数齐全可以开始；bit0=0 只是"正在输入"，
+             用来让上位机的大屏实时显示按到第几位（省一个 OLED）
+    """
+    flags = (1 if complete else 0) | (2 if cleared else 0)
+    payload = "K,%d,%d,%d,%d,%d,%d" % (int(seq) & 0xFFFF, int(mode), int(a_mm),
+                                       int(t_ms), int(r_mm), flags)
+    return ("$" + payload + "*" + checksum(payload) + "\r\n").encode("ascii")
+
+
+def decode_k(line: str) -> Optional[dict]:
+    """解析 `$K`。不是 `$K` 或校验错就返回 None。"""
+    line = line.strip()
+    if not line.startswith("$") or "*" not in line:
+        return None
+    body, cks = line[1:].rsplit("*", 1)
+    if checksum(body).upper() != cks.strip().upper():
+        return None
+    parts = body.split(",")
+    if parts[0] != "K" or len(parts) != 7:
+        return None
+    try:
+        flags = int(parts[6])
+        return {"seq": int(parts[1]), "mode": int(parts[2]),
+                "a_mm": int(parts[3]), "t_ms": int(parts[4]), "r_mm": int(parts[5]),
+                "flags": flags, "complete": bool(flags & 1), "cleared": bool(flags & 2)}
+    except ValueError:
+        return None
+
+
 def decode(line: str) -> Optional[dict]:
-    """解析一帧。兼容老的 13 字段格式（没有 ex/ey），便于回放旧日志。"""
+    """解析一帧 `$V`。兼容老的 13 字段格式（没有 ex/ey），便于回放旧日志。"""
     line = line.strip()
     if not line.startswith("$") or "*" not in line:
         return None

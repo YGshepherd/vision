@@ -37,7 +37,7 @@ import numpy as np
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from vision import gcode, mission                       # noqa: E402
+from vision import gcode, mission, protocol              # noqa: E402
 from vision.config import Config                        # noqa: E402
 from vision.paper import detect_paper, draw_paper_debug, synthetic_paper  # noqa: E402
 from vision.pipeline import apply_flip                   # noqa: E402
@@ -146,6 +146,90 @@ def wait_paper(view, timeout_s: float = 60.0, confirm: int = 5,
         time.sleep(0.02)
 
 
+# ---------------------------------------------------------------- 车上的按键
+MODE_NAMES = {1: "打靶", 2: "正弦", 3: "画圆", 4: "循迹"}
+
+
+def key_text_lines(k) -> list:
+    """把一帧 `$K` 翻成屏幕上显示的两三行字。"""
+    if not k or not k.get("mode"):
+        return ["等待按键…", "1打靶  2正弦  3画圆  4循迹"]
+    lines = ["按键：%s" % MODE_NAMES.get(k["mode"], "?")]
+    if k["mode"] == 2:
+        lines.append("A=%s mm    T=%s s"
+                     % (k["a_mm"] or "-",
+                        ("%.1f" % (k["t_ms"] / 1000.0)) if k["t_ms"] else "-"))
+    elif k["mode"] == 3:
+        lines.append("R=%s mm" % (k["r_mm"] or "-"))
+    lines.append("按 * 开始" if k.get("complete") else "输入中…（# 重输）")
+    return lines
+
+
+def wait_key_frame(ser, view=None, timeout_s: float = 0.0, log=print):
+    """从串口等一帧「参数齐全」的 `$K`，返回该帧；超时（或按 Ctrl+C）返回 None。
+
+    期间每收到一帧就刷一次屏——哪怕只输了一位，也让操作员看得见自己按到哪了。
+    下位机每 500 ms 补发同一帧，所以不用担心上位机启动晚。
+    """
+    buf = b""
+    t0 = time.perf_counter()
+    last_seq = None
+    while True:
+        if timeout_s > 0 and time.perf_counter() - t0 > timeout_s:
+            return None
+        try:
+            n = ser.in_waiting
+            data = ser.read(n if n else 1)
+        except Exception as exc:
+            log("串口读失败：%s: %s" % (type(exc).__name__, exc))
+            return None
+        if not data:
+            continue
+        buf += data
+        while b"\n" in buf:
+            raw, buf = buf.split(b"\n", 1)
+            text = raw.decode("ascii", "ignore").strip()
+            if not text.startswith("$"):
+                continue
+            k = protocol.decode_k(text)
+            if k is None:
+                continue
+            if k["seq"] != last_seq:          # 同一条重发不重复刷屏
+                last_seq = k["seq"]
+                log("  按键：%s" % " / ".join(key_text_lines(k)))
+            if view is not None:
+                view.set_text(key_text_lines(k))
+            if k["complete"]:
+                return k
+
+
+def apply_key_frame(args, k) -> str:
+    """把按键帧套到命令行参数上，返回一句给人看的摘要。"""
+    if k["mode"] == 1:
+        args.mode = "target"
+        return "打靶：P1→P2→P3→P4"
+    if k["mode"] == 4:
+        args.mode = "track"
+        return "循迹：视觉不参与"
+    if k["mode"] == 2:
+        a = min(30, max(10, k["a_mm"]))
+        t = min(2000, max(1000, k["t_ms"]))
+        if (a, t) != (k["a_mm"], k["t_ms"]):
+            print("⚠ 按键给的 A/T 超出赛题范围（10~30 mm / 1.0~2.0 s），已按边界取")
+        args.mode = "sine"
+        args.amplitude = float(a)
+        args.period = t / 1000.0
+        return "正弦：A=%.0f mm  T=%.1f s" % (a, t / 1000.0)
+    if k["mode"] == 3:
+        r = min(80, max(30, k["r_mm"]))
+        if r != k["r_mm"]:
+            print("⚠ 按键给的 R 超出赛题范围（3~8 cm），已按边界取")
+        args.mode = "circle"
+        args.radius = float(r)
+        return "画圆：R=%.0f mm" % r
+    raise ValueError("未知模式：%s" % k["mode"])
+
+
 # ---------------------------------------------------------------- 结果分析
 def trace_points(targeter: PaperTargeter, actual) -> np.ndarray:
     """虚拟云台/实机角度 → 纸面落点。"""
@@ -203,6 +287,10 @@ def main() -> int:
                     help="连续多少帧角点几乎不动才认为锁定（防单帧抖动的假检出）")
     ap.add_argument("--delay", type=float, default=None,
                     help="开始前倒计时 s；--auto 时默认 3，否则 0")
+    ap.add_argument("--wait-key", dest="wait_keys", action="store_true",
+                    help="等车上 4×4 键盘发来的 $K（模式+A/T/R），收到才开跑；要和 --serial 一起用")
+    ap.add_argument("--key-timeout", type=float, default=0.0,
+                    help="等按键最多几秒，0=一直等")
     ap.add_argument("--sim", action="store_true", help="虚拟云台仿真（不接硬件）")
     ap.add_argument("--record", action="store_true", help="只记录不发送")
     ap.add_argument("--serial", default="", help="真实串口，如 COM3")
@@ -295,6 +383,38 @@ def main() -> int:
     if getattr(calib_file.grid, "ready", False):
         print("网格补偿：已启用")
 
+    # ---- 车上按键：模式和 A/T/R 都从 4×4 键盘来（赛题要求按键切换）----
+    ser = None
+    if args.wait_keys:
+        if not args.serial:
+            raise SystemExit("--wait-key 要和 --serial 一起用：按键在下位机，经同一条串口回传")
+        try:
+            import serial
+            ser = serial.Serial(args.serial, cfg.serial.baud,
+                                timeout=0.05, write_timeout=0.02)
+        except Exception as exc:
+            raise SystemExit("串口打不开：%s: %s" % (type(exc).__name__, exc))
+        print("等车上按键：1 打靶 / 2 正弦 / 3 画圆 / 4 循迹，输完按 * 开始")
+        if view is not None:
+            view.set_text(key_text_lines(None))
+        try:
+            key = wait_key_frame(ser, view, timeout_s=args.key_timeout)
+        except KeyboardInterrupt:
+            print("\n已取消")
+            ser.close()
+            return 1
+        if key is None:
+            ser.close()
+            raise SystemExit("等按键超时（%.0f s）" % args.key_timeout)
+        print("按键确认：%s" % apply_key_frame(args, key))
+        if key["mode"] == 4:
+            print("循迹模式：视觉不参与，保持待机")
+            if view is not None:
+                view.set_text(["循迹模式", "视觉待机"])
+                time.sleep(2.0)
+            ser.close()
+            return 0
+
     # ---- 生成并编译轨迹 ----
     plan = mission.make_plan(args.mode, paper, amplitude_mm=args.amplitude,
                              period_s=args.period, radius_mm=args.radius,
@@ -318,7 +438,7 @@ def main() -> int:
     # ---- 选接收端 ----
     turret = None
     if args.serial:
-        sink = gcode.SerialSink(args.serial, cfg.serial.baud)
+        sink = gcode.SerialSink(args.serial, cfg.serial.baud, ser=ser)
         if not sink.open():
             print("串口打开失败：%s" % sink.error)
             print("→ 先用 --sim 或 --record 跑通逻辑")
