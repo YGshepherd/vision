@@ -23,6 +23,9 @@ class CameraCfg:
     # 外接 USB 相机在 DSHOW 下 720P 只有 10fps，换 MSMF 就是 30fps。
     # auto = 跟随平台默认（Windows 用 DSHOW）；dshow/msmf/any 强制指定。
     backend: str = "auto"
+    # USB2 口带宽有限，UVC 相机默认走 YUY2（未压缩）时 720P 只有 10~20 fps；
+    # 改成 MJPG（相机内部压缩）通常能翻倍。留空 = 不干预，由驱动自己协商。
+    fourcc: str = ""
     # 比赛现场（固定光照）务必锁死曝光/白平衡；用笔记本摄像头调试时先别锁，
     # Windows 上 CAP_PROP_EXPOSURE 是 log2 秒，随手填个 -6 画面就黑成一片。
     lock_exposure: bool = False

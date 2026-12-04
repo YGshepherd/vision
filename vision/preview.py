@@ -16,11 +16,10 @@ import time
 from typing import List, Optional
 
 import cv2
-import numpy as np
 
-from .laser import detect_spot, draw_spot
+from .laser import detect_spot
 from .paper import detect_paper, draw_paper_debug
-from .pipeline import apply_flip, open_camera, read_frame
+from .pipeline import apply_flip, ensure_display, open_camera, read_frame
 
 
 class LiveView:
@@ -37,13 +36,16 @@ class LiveView:
 
     def __init__(self, cfg, title: str = "视觉", paper_every: int = 3,
                  laser_every: int = 2, detect_laser: bool = True,
-                 window_scale: float = 1.0) -> None:
+                 window_scale: float = 1.0, undistort=None) -> None:
         self.cfg = cfg
         self.title = title
         self.paper_every = max(1, paper_every)
         self.laser_every = max(1, laser_every)
         self.detect_laser = detect_laser
         self.window_scale = window_scale
+        # 有棋盘格内参时先去畸变再检测：跟 run_mission 主流程必须用同一套几何，
+        # 否则窗口里锁定的角点和正式计算用的角点不是同一张图上的。
+        self.undistort = undistort
 
         self._cap = None
         self._thread: Optional[threading.Thread] = None
@@ -51,16 +53,22 @@ class LiveView:
         self._lock = threading.Lock()
         self._text: List[str] = []
         self._quit = False
+        self._closed = False
 
         self.ok = False
         self.error = ""
         self.frames = 0
         self.fps = 0.0
         self.paper: Optional[object] = None      # 最近一次检测到的纸面标定
+        self.info: dict = {}                     # 最近一次检测的附加信息（score/reproj_mm）
         self.spot = None
 
     # ---------------- 生命周期 ----------------
     def start(self) -> bool:
+        # SSH 进来跑时要先把 DISPLAY 补上，否则窗口根本不会出现在派的屏幕上
+        if not ensure_display():
+            self.error = "没有图形界面（DISPLAY 为空）"
+            return False
         try:
             self._cap = open_camera(self.cfg)
         except Exception as exc:
@@ -75,6 +83,11 @@ class LiveView:
         return True
 
     def stop(self) -> None:
+        # 可能被 stop() 和 atexit 各调一次；第二次啥也别做，
+        # 否则 cv2.destroyWindow 会对已销毁的窗口刷 ERROR。
+        if self._closed:
+            return
+        self._closed = True
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=1.0)
@@ -115,14 +128,16 @@ class LiveView:
                 time.sleep(0.005)
                 continue
             frame = apply_flip(frame, cfg.camera.flip)
+            if self.undistort is not None:
+                frame = self.undistort.undistort(frame)
             n += 1
 
             if paper_cfg is not None and n % self.paper_every == 0:
                 calib, info = detect_paper(frame, paper_cfg)
                 self.paper = calib
-                self._info = info
+                self.info = info
             calib = self.paper
-            info = getattr(self, "_info", {})
+            info = self.info
 
             if (calib is not None and self.detect_laser
                     and n % self.laser_every == 0):
@@ -156,6 +171,14 @@ class LiveView:
                 cv2.putText(vis, line, (10, y), cv2.FONT_HERSHEY_SIMPLEX,
                             0.55, (0, 255, 0), 1, cv2.LINE_AA)
                 y += 22
+
+            # 退出提示固定在右下角，全屏时也知道按什么键
+            tip = "q 关窗口"
+            (tw, th), _ = cv2.getTextSize(tip, cv2.FONT_HERSHEY_SIMPLEX, 0.55, 1)
+            cv2.putText(vis, tip, (vis.shape[1] - tw - 10, vis.shape[0] - 12),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 3, cv2.LINE_AA)
+            cv2.putText(vis, tip, (vis.shape[1] - tw - 10, vis.shape[0] - 12),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 1, cv2.LINE_AA)
 
             self.frames += 1
             fps_n += 1

@@ -10,7 +10,8 @@
     "exposure": -9.0,
     "lock_white_balance": false,
     "wb_temperature": 4600.0,
-    "backend": "msmf"
+    "backend": "msmf",
+    "fourcc": "MJPG"
   },
   "color": {
     "mode": "fused",
@@ -159,7 +160,7 @@
     "edge_margin_px": 4
   },
   "control": {
-    "hfov_deg": 62.0,
+    "hfov_deg": 91.8,
     "kp": 6.0,
     "ki": 0.0,
     "kd": 0.06,

@@ -124,6 +124,47 @@ class VisionPipeline:
         self._last_t = None
 
 
+def v4l2_device(index: int) -> str:
+    return "/dev/video%d" % index
+
+
+def v4l2_ctl(index: int, *ctl: str) -> bool:
+    """调 v4l2-ctl 设控制项。没有这个命令就返回 False，由调用方退回 OpenCV。"""
+    import shutil
+    import subprocess
+
+    if not shutil.which("v4l2-ctl"):
+        return False
+    try:
+        subprocess.run(["v4l2-ctl", "-d", v4l2_device(index)] + list(ctl),
+                       check=True, timeout=5,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+def apply_exposure_linux(index: int, lock: bool, value: float,
+                         fps: int = 30) -> bool:
+    """在 Linux 上设置曝光，返回 True 表示已用 v4l2-ctl 处理完毕。
+
+    为什么要走 v4l2-ctl 而不是 cv2.set(CAP_PROP_EXPOSURE)：
+      OpenCV 4.5.4 的 V4L2 后端切手动曝光时会把帧间隔一起弄坏——
+      同一台相机、同样 exposure=178，走 cv2 只有 5 fps，走 v4l2-ctl 是 30 fps。
+
+    为什么还要 --set-parm：
+      切到手动曝光后，驱动会把 timeperframe 重置成 1/15 s（实测 14.6 fps）。
+      必须显式再设一次帧率，否则永远只有一半帧率。
+    """
+    if lock and value >= 1:
+        v = int(min(value, 626))
+        return v4l2_ctl(index,
+                        "--set-ctrl=auto_exposure=1",
+                        "--set-ctrl=exposure_time_absolute=%d" % v,
+                        "--set-parm=%d" % int(max(1, fps)))
+    return v4l2_ctl(index, "--set-ctrl=auto_exposure=3")
+
+
 def apply_flip(frame, flip):
     """按配置翻转画面。
 
@@ -148,6 +189,32 @@ def apply_flip(frame, flip):
     if s in ("hv", "vh", "180", "rotate180"):
         return cv2.flip(frame, -1)
     return frame
+
+
+def ensure_display() -> bool:
+    """Linux 上通过 SSH 跑时，DISPLAY 往往没设，imshow 会直接失败。
+
+    这里检测本地有没有 X/Wayland 会话，有就把 DISPLAY/XAUTHORITY 补上，
+    让"SSH 里敲命令、派自己的屏幕出画面"这条路能用。
+    返回 True 表示当前进程应该能开窗口。
+    """
+    import os
+    import sys
+
+    if not sys.platform.startswith("linux"):
+        return True
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        return True
+    for n in (0, 1):
+        if os.path.exists("/tmp/.X11-unix/X%d" % n):
+            os.environ["DISPLAY"] = ":%d" % n
+            xauth = os.path.expanduser("~/.Xauthority")
+            if os.path.exists(xauth):
+                os.environ.setdefault("XAUTHORITY", xauth)
+            print("已连接本地显示 DISPLAY=:%d（窗口会出现在派的屏幕上）" % n)
+            return True
+    print("⚠ 没检测到图形界面（DISPLAY 为空）：加 --no-show，或直接在派的桌面终端里运行")
+    return False
 
 
 def camera_backend(cfg=None) -> int:
@@ -187,18 +254,76 @@ def open_camera(cfg: Config):
     import cv2
     import sys
 
-    cap = cv2.VideoCapture(cfg.camera.index, camera_backend(cfg.camera))
+    backend = camera_backend(cfg.camera)
+    used_index = cfg.camera.index
+    cap = cv2.VideoCapture(used_index, backend)
+
+    # Linux 上 USB 相机几乎总是 /dev/video0（index 0），而 Windows 上外接那台是 1。
+    # 配置里的编号跨平台对不上时，与其让用户以为"相机坏了"，不如扫一遍并明确告知。
+    if not cap.isOpened() and sys.platform.startswith("linux"):
+        cap.release()
+        for i in range(5):
+            if i == cfg.camera.index:
+                continue
+            probe = cv2.VideoCapture(i, backend)
+            if probe.isOpened():
+                print("⚠ 配置的 camera.index=%d 打不开，改用 index=%d"
+                      % (cfg.camera.index, i))
+                print("  建议固化：./run.sh scripts/config_set.py camera.index %d" % i)
+                cap = probe
+                used_index = i
+                break
+            probe.release()
+
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.camera.width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.camera.height)
+    cap.set(cv2.CAP_PROP_FPS, cfg.camera.fps)
+    # FOURCC 必须在分辨率之前设：V4L2 只有在选格式时才会重算可用帧率档位
+    if getattr(cfg.camera, "fourcc", ""):
+        try:
+            cap.set(cv2.CAP_PROP_FOURCC,
+                    cv2.VideoWriter_fourcc(*cfg.camera.fourcc[:4].upper().ljust(4)))
+        except Exception:
+            pass
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.camera.width)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.camera.height)
     cap.set(cv2.CAP_PROP_FPS, cfg.camera.fps)
     try:
-        cap.set(cv2.CAP_PROP_BUFFERSIZE, cfg.camera.buffer_size)
+        # Linux(V4L2) 上 1 个缓冲会把帧率砍半（实测 30 → 15）：
+        # 单缓冲没有流水线，取帧和解码不能重叠。至少给 2 个。
+        buf = cfg.camera.buffer_size
+        if sys.platform.startswith("linux"):
+            buf = max(2, int(buf))
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, buf)
     except Exception:
         pass
-    if cfg.camera.lock_exposure:
-        # Windows(DShow) 0.25=手动；Linux(V4L2) 1=手动。写错这一位会让画面全黑。
-        cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25 if sys.platform.startswith("win") else 1)
-        cap.set(cv2.CAP_PROP_EXPOSURE, cfg.camera.exposure)
+    win = sys.platform.startswith("win")
+    # V4L2 的控制项是**跨进程持久**的：上一次手动曝光设成什么样，下次开相机还是那样。
+    # 所以不能只在 lock_exposure 时才动它——不锁的时候也必须显式恢复自动，
+    # 否则一次"扫曝光"就会把相机永久留在某个极端值上（实测留在 62.6ms，
+    # 所有分辨率都只有 15.8 fps，找了一下午）。
+    if win:
+        if cfg.camera.lock_exposure:
+            cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)    # DShow 手动挡
+            cap.set(cv2.CAP_PROP_EXPOSURE, cfg.camera.exposure)   # log2(秒)
+    else:
+        # V4L2 的曝光一律走 v4l2-ctl：OpenCV 4.5.4 切手动曝光会把帧间隔弄坏。
+        expo = cfg.camera.exposure
+        manual = cfg.camera.lock_exposure and expo >= 1
+        if not apply_exposure_linux(used_index, cfg.camera.lock_exposure, expo,
+                                    cfg.camera.fps):
+            # 没有 v4l2-ctl 就退回 OpenCV（帧率可能掉，但至少能用）
+            if manual:
+                cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1)
+                cap.set(cv2.CAP_PROP_EXPOSURE, min(expo, 626))
+            else:
+                cap.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)
+        if manual and expo > 330:
+            print("⚠ Linux 曝光 %.0f（%.1f ms）超过 1/30 s，帧率会掉到 30 以下"
+                  % (expo, expo / 10.0))
+        if cfg.camera.lock_exposure and not manual:
+            print("⚠ Linux 下 exposure=%.1f 是 Windows 的 log2 写法，已恢复自动曝光；"
+                  "用 ./run.sh scripts/tune_exposure.py 重新标一次" % expo)
     if cfg.camera.lock_white_balance:
         cap.set(cv2.CAP_PROP_AUTO_WB, 0)
         cap.set(cv2.CAP_PROP_WB_TEMPERATURE, cfg.camera.wb_temperature)

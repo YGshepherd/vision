@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 
@@ -62,21 +62,28 @@ def _smooth(s: float) -> float:
 
 
 def target_points(corners_mm: np.ndarray, dwell_s: float = 0.25,
-                  travel_s: float = 0.35, inset_mm: float = 8.0,
+                  travel_s: float = 0.35, inset_mm: float = 3.0,
                   settle_s: float = 0.12, rate_hz: float = 200.0) -> Plan:
     """四点打靶：P1→P2→P3→P4，每点停留 dwell_s，激光只在停留段点亮。
 
-    向内缩 inset_mm：光斑直径最大 5mm，打在内角容易一半压在胶布上，
-    往里让 8mm 仍在 10mm 判定圆内，且完全落在感光纸上。
+    inset_mm 是**每个坐标轴方向**往纸心缩的距离（不是沿对角线），为什么这么定：
+        判定是「光斑中心到角点 D ≤ 10mm」，光斑直径 ≤5mm。
+        · 正好打在内角：半个光斑压在黑胶布上，烧不出痕迹，只剩半个点；
+        · 要光斑整个落在感光纸上，光斑中心离胶布每条内边都得 ≥ 光斑半径 2.5mm。
+          沿对角线缩是错的：A4 内框 190×277，角平分线不在 45°，
+          缩 4mm 在水平方向只让出 2.26mm，光斑照样压边。
+        · inset 本身算进 D：inset=8 时只剩 2mm 容错，标定残差 3mm 就判没中（8+3>10）。
+    取 3mm：每边让出 3mm（光斑半径 2.5，余 0.5mm），
+    实际 D = 3×√2 ≈ 4.2mm，留给标定误差的余量 5.8mm。
 
     settle_s：到位后先等一小会儿再点激光。云台是"指令到位"不是"物理到位"，
     编码器闭环还要几十毫秒才真正停稳；不等就点，光斑会从几个毫米外滑进判定圈。
     """
     pts = np.asarray(corners_mm, dtype=np.float64)
     c = pts.mean(axis=0)
-    dirs = pts - c
-    norm = np.linalg.norm(dirs, axis=1, keepdims=True)
-    pts_in = pts - dirs / np.maximum(norm, 1e-6) * inset_mm
+    # 朝纸心方向：每个轴各自缩 inset_mm，矩形内角这样才是"每边等距"
+    step = np.sign(pts - c) * float(inset_mm)
+    pts_in = pts - step
 
     wps: List[Waypoint] = []
     t = 0.0

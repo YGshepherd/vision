@@ -25,6 +25,10 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT = os.path.join(ROOT, "config", "default.json")
 
+# 需要 import vision.config 去查"新字段的默认值"，所以必须把工程根加进路径
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
 
 def _load(path: str) -> dict:
     with open(path, "r", encoding="utf-8") as f:
@@ -46,6 +50,34 @@ def _walk(data: dict, dotted: str):
             raise KeyError(dotted)
         node = node[part]
     return node
+
+
+def _default_for(dotted: str):
+    """配置文件里没有、但代码里有默认值的键（新加的字段常见这种）。
+
+    返回 (是否存在, 默认值)。存在就允许直接 set，不用手改 JSON。
+    这里直接按文件路径加载 vision/config.py，不走 `import vision`——
+    否则为了查一个默认值会把 cv2、numpy 全拉起来，没装 OpenCV 的机器就改不了配置了。
+    """
+    try:
+        import importlib.util
+        path = os.path.join(ROOT, "vision", "config.py")
+        spec = importlib.util.spec_from_file_location("_vision_config_only", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return True, _walk(mod.Config().to_dict(), dotted)
+    except Exception:
+        return False, None
+
+
+def _set_path(data: dict, dotted: str, value) -> None:
+    parts = dotted.split(".")
+    node = data
+    for p in parts[:-1]:
+        if p not in node or not isinstance(node[p], dict):
+            node[p] = {}
+        node = node[p]
+    node[parts[-1]] = value
 
 
 def _coerce(old, text: str):
@@ -110,11 +142,16 @@ def main() -> int:
     try:
         old = _walk(data, key)
     except KeyError:
-        print("配置里没有这个键：%s" % key)
-        near = [k for k, _ in _leaves(data) if key.split(".")[-1] in k]
-        if near:
-            print("是不是想改：%s" % ", ".join(near[:5]))
-        return 1
+        has_def, defval = _default_for(key)
+        if not has_def:
+            print("配置里没有这个键：%s" % key)
+            near = [k for k, _ in _leaves(data) if key.split(".")[-1] in k]
+            if near:
+                print("是不是想改：%s" % ", ".join(near[:5]))
+            return 1
+        old = defval
+        print("（配置文件里还没有 %s，用代码默认值 %s）"
+              % (key, json.dumps(old, ensure_ascii=False)))
 
     if args.get is not None or args.value is None:
         print(json.dumps(old, ensure_ascii=False))
@@ -130,18 +167,16 @@ def main() -> int:
         print("%s 已经是 %s，未改动" % (key, json.dumps(old, ensure_ascii=False)))
         return 0
 
-    # 按点号路径写回
-    node = data
-    parts = key.split(".")
-    for p in parts[:-1]:
-        node = node[p]
-    node[parts[-1]] = new
+    # 按点号路径写回（中间层缺了就补出来）
+    _set_path(data, key, new)
     _save(path, data)
     print("%s: %s → %s" % (key,
                            json.dumps(old, ensure_ascii=False),
                            json.dumps(new, ensure_ascii=False)))
     print("已写入 %s" % os.path.relpath(path, ROOT))
-    print("验证：run.cmd scripts\\test_paper.py   （黑框类参数）")
+    if "paper" in key:
+        run = "./run.sh" if sys.platform.startswith("linux") else "run.cmd"
+        print("验证：%s scripts/test_paper.py   （黑框类参数）" % run)
     return 0
 
 

@@ -121,7 +121,7 @@ def main() -> int:
 
     # ---------- D 打靶时序 ----------
     corners = paper_corner_mm(cfg.paper)
-    plan = target_points(corners, dwell_s=0.25, travel_s=0.35, inset_mm=8)
+    plan = target_points(corners, dwell_s=0.25, travel_s=0.35, inset_mm=3.0)
     holds = dwell_markers(plan, 0.2)
     print("\n[D] 四点打靶: 总时长 %.2f s，停留区 %d 段，最短停留 %.2f s"
           % (plan.duration, len(holds), min([b - a for a, b in holds], default=0)))

@@ -90,14 +90,14 @@ ping 192.168.4.1
 ### 跟踪模式（`$V`，50 Hz）
 
 ```powershell
-run.cmd scripts\run_camera.py --net 192.168.4.1
+.\run.cmd 
 ```
 
 ### 打靶/画图（`$G`，100 Hz）
 
 ```powershell
-run.cmd scripts\run_mission.py --mode target --net 192.168.4.1
-run.cmd scripts\run_mission.py --mode circle --radius 80 --net 192.168.4.1
+.\run.cmd 
+.\run.cmd 
 ```
 
 ESP32 日志里 `$V`/`$G` 计数会跟着涨，`转发STM32` 同步增长，说明转发正常。
@@ -118,11 +118,11 @@ ESP32 日志里 `$V`/`$G` 计数会跟着涨，`转发STM32` 同步增长，说�
 
 ```powershell
 # 终端 1
-run.cmd scripts\mock_esp32.py
+.\run.cmd 
 
 # 终端 2
-run.cmd scripts\run_mission.py --mode target --net 127.0.0.1
-run.cmd scripts\run_camera.py --net 127.0.0.1
+.\run.cmd 
+.\run.cmd 
 ```
 
 `http://127.0.0.1:8080/status` 能看到收了多少帧。

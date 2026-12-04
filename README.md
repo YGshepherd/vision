@@ -55,9 +55,9 @@
 ### 0.4 改完必须验证
 
 ```powershell
-run.cmd scripts\test_paper.py       # 黑框识别 4 个场景，全过才算改对
-run.cmd scripts\test_mission.py     # 打靶/正弦/画的落点精度 11 项
-run.cmd scripts\run_camera.py --paper   # 肉眼确认绿框贴住胶布内沿
+.\run.cmd scripts\test_paper.py            # 黑框识别 4 个场景，全过才算改对
+.\run.cmd scripts\test_mission.py          # 打靶/正弦/画的落点精度 11 项
+.\run.cmd scripts\run_camera.py --paper    # 肉眼确认绿框贴住胶布内沿
 ```
 
 > 改参数只信**实测**：`reproj_mm` 越小越好，落点误差对照 5 mm 判定线。
@@ -68,52 +68,52 @@ run.cmd scripts\run_camera.py --paper   # 肉眼确认绿框贴住胶布内沿
 **看 / 改配置**（不用手编 JSON，改完自动按原类型解析，写回前会校验键名）
 
 ```powershell
-run.cmd scripts\config_set.py --list                    # 列出所有键 + 当前值 + 类型
-run.cmd scripts\config_set.py --get paper               # 看一整段
-run.cmd scripts\config_set.py --get paper.dark_thresh   # 看一个键
-run.cmd scripts\config_set.py paper.dark_thresh 70      # 改一个键
-run.cmd scripts\config_set.py paper.aspect_tol 0.22
-run.cmd scripts\config_set.py camera.flip hv
+.\run.cmd scripts\config_set.py --list                     # 列出所有键 + 当前值 + 类型
+.\run.cmd scripts\config_set.py --get paper                # 看一整段
+.\run.cmd scripts\config_set.py --get paper.dark_thresh    # 看一个键
+.\run.cmd scripts\config_set.py paper.dark_thresh 70       # 改一个键
+.\run.cmd scripts\config_set.py paper.aspect_tol 0.22
+.\run.cmd scripts\config_set.py camera.flip hv
 ```
 
 **曝光**（第一步永远先做这个）
 
 ```powershell
-run.cmd scripts\tune_exposure.py                        # 扫 11 档，给推荐值
-run.cmd scripts\tune_exposure.py --live                 # 滑条实时调
-run.cmd scripts\tune_exposure.py --apply -8 --save      # 锁定并写回配置
-run.cmd scripts\check_controls.py                       # 相机不认手动曝光时诊断
+.\run.cmd scripts\tune_exposure.py                     # 扫 11 档，给推荐值
+.\run.cmd scripts\tune_exposure.py --live              # 滑条实时调
+.\run.cmd scripts\tune_exposure.py --apply -8 --save   # 锁定并写回配置
+.\run.cmd scripts\check_controls.py                    # 相机不认手动曝光时诊断
 ```
 
 **黑框阈值**（改完必须验证）
 
 ```powershell
-run.cmd scripts\run_camera.py --paper                   # 实时看绿框贴没贴住
-run.cmd scripts\test_paper.py                           # 4 个场景回归，全过才算改对
+.\run.cmd scripts\run_camera.py --paper    # 实时看绿框贴没贴住
+.\run.cmd scripts\test_paper.py            # 4 个场景回归，全过才算改对
 ```
 
 **打靶 / 绘图**（命令行参数直接覆盖配置，不写盘，适合赛前试）
 
 ```powershell
-run.cmd scripts\run_mission.py --mode target --dwell 0.3 --travel 0.4 --sim
-run.cmd scripts\run_mission.py --mode sine --amplitude 30 --period 1.0 --sim
-run.cmd scripts\run_mission.py --mode circle --radius 80 --circle-period 8 --sim
-run.cmd scripts\run_mission.py --mode circle --lead 0.07 --lead-in 0.5 --sim
-run.cmd scripts\test_mission.py                         # 11 项精度回归
+.\run.cmd scripts\run_mission.py --mode target --dwell 0.3 --travel 0.4 --sim
+.\run.cmd scripts\run_mission.py --mode sine --amplitude 30 --period 1.0 --sim
+.\run.cmd scripts\run_mission.py --mode circle --radius 80 --circle-period 8 --sim
+.\run.cmd scripts\run_mission.py --mode circle --lead 0.07 --lead-in 0.5 --sim
+.\run.cmd scripts\test_mission.py                       # 11 项精度回归
 ```
 
 **标定**（不在调参范围，但落点系统性偏就先查这里）
 
 ```powershell
-run.cmd scripts\calibrate.py check                      # 看当前标定状态
-run.cmd scripts\calibrate.py laser                      # 激光同轴偏差
-run.cmd scripts\calibrate.py grid --csv calib\grid.csv --save
+.\run.cmd scripts\calibrate.py check                      # 看当前标定状态
+.\run.cmd scripts\calibrate.py laser                      # 激光同轴偏差
+.\run.cmd scripts\calibrate.py grid --csv calib\grid.csv --save
 ```
 
 **颜色**（赛场用不到，赛题若临时改才用）
 
 ```powershell
-run.cmd scripts\tune_color.py
+.\run.cmd scripts\tune_color.py
 ```
 
 ---
@@ -138,13 +138,13 @@ run.cmd scripts\tune_color.py
 
 ```powershell
 # 1) 看黑框识别（窗口里应该有绿框套住纸、四角标 P1~P4）
-run.cmd scripts\run_camera.py --paper
+.\run.cmd scripts\run_camera.py --paper
 
 # 2) 四点打靶（先用虚拟云台验精度，不接硬件）
-run.cmd scripts\run_mission.py --mode target --sim
+.\run.cmd scripts\run_mission.py --mode target --sim
 
 # 3) 接真下位机
-run.cmd scripts\run_mission.py --mode target --detect --serial COM3
+.\run.cmd scripts\run_mission.py --mode target --detect --serial COM3
 ```
 
 跑之前确认摄像头对的是外接那台（配置里已经是 `index: 1`），并且画面**不过曝**。
@@ -171,7 +171,7 @@ run.cmd scripts\run_mission.py --mode target --detect --serial COM3
 ### 3.2 验收
 
 ```powershell
-run.cmd scripts\test_paper.py
+.\run.cmd scripts\test_paper.py
 ```
 
 四个场景，必须全过：
@@ -201,11 +201,11 @@ run.cmd scripts\test_paper.py
 走**绝对角度开环播放**（`$G` 帧，100 Hz）。不闭环的原因很直接：正弦 T=1~2 s 是 0.5~1 Hz 的运动，视觉只有 30 fps，闭环必然滞后；仿真里 30 ms 滞后就让 A=30 mm 的正弦偏 4.8 mm，而判定线是 5 mm。
 
 ```powershell
-run.cmd scripts\run_mission.py --mode target --sim          # 四点打靶
-run.cmd scripts\run_mission.py --mode sine --amplitude 30 --period 1.5 --sim
-run.cmd scripts\run_mission.py --mode circle --radius 80 --sim
-run.cmd scripts\run_mission.py --mode target --detect       # 摄像头现场找纸 + 预览
-run.cmd scripts\run_mission.py --mode circle --serial COM3  # 接真下位机
+.\run.cmd scripts\run_mission.py --mode target --sim           # 四点打靶
+.\run.cmd scripts\run_mission.py --mode sine --amplitude 30 --period 1.5 --sim
+.\run.cmd scripts\run_mission.py --mode circle --radius 80 --sim
+.\run.cmd scripts\run_mission.py --mode target --detect        # 摄像头现场找纸 + 预览
+.\run.cmd scripts\run_mission.py --mode circle --serial COM3   # 接真下位机
 ```
 
 | 参数 | 默认 | 规则 |
@@ -230,7 +230,7 @@ run.cmd scripts\run_mission.py --mode circle --serial COM3  # 接真下位机
 **验收**：
 
 ```powershell
-run.cmd scripts\test_mission.py     # 11 项：帧格式 / 几何 / 可行性 / 落点精度
+.\run.cmd scripts\test_mission.py     # 11 项：帧格式 / 几何 / 可行性 / 落点精度
 ```
 
 ---
@@ -240,12 +240,17 @@ run.cmd scripts\test_mission.py     # 11 项：帧格式 / 几何 / 可行性 / 
 顺序不能反，详见 `..\视觉学习资料\精度与标定检查单.md`：
 
 ```powershell
-run.cmd scripts\calibrate.py intrinsics --images calib\chess   # ① 相机内参（棋盘格）
-run.cmd scripts\calibrate.py laser                             # ② 激光同轴偏差
-run.cmd scripts\calibrate.py grid --demo                       # ③ 网格补偿（先看效果）
-run.cmd scripts\calibrate.py grid --csv calib\grid.csv --save  #    用实测数据生成
-run.cmd scripts\calibrate.py check                             # 查看当前标定状态
+.\run.cmd scripts\measure_fov.py --dist 1500 --save              # ⓪ 实测视场角（先做这个）
+.\run.cmd scripts\calibrate.py intrinsics --images calib\chess   # ① 相机内参（棋盘格）
+.\run.cmd scripts\calibrate.py laser                             # ② 激光同轴偏差
+.\run.cmd scripts\calibrate.py grid --demo                       # ③ 网格补偿（先看效果）
+.\run.cmd scripts\calibrate.py grid --csv calib\grid.csv --save  #    用实测数据生成
+.\run.cmd scripts\calibrate.py check                             # 查看当前标定状态
 ```
+
+> **⓪ 视场角必须实测**：纸面坐标→云台角度全靠它换算。这颗镜头实测 **92.6°**，
+> 而默认值写的是 62°——用错会让角度算小 1.5 倍，打靶整体偏出去且越靠边越偏。
+> 方法是把纸放正、量准距离（如 1.5 m），程序用 A4 内框像素宽度反推焦距和视场角。
 
 产物写到 `config/calib.json`，`PaperTargeter` 启动自动加载，**标定完不用改代码**。
 `--demo` 只演示算法不写盘，避免假系数污染现场数据。
@@ -273,8 +278,27 @@ $G,1024,2,-1830,450,1,1*64
 没接硬件也能看帧：
 
 ```powershell
-run.cmd scripts\run_mission.py --mode target --record
+.\run.cmd scripts\run_mission.py --mode target --record
 ```
+
+### 6.1 比赛当天：一条命令跑完（`--auto`）
+
+规则允许**上电后一次性标定 ≤60 s 且不计入测试时间**，所以把找纸放在计时之前做：
+
+```bash
+./run.sh scripts/run_mission.py --auto --mode target --serial /dev/ttyUSB0
+```
+
+程序会：找纸（连续 5 帧角点不动才锁定）→ 屏幕显示"标定完成 ✓ 倒计时 3" →
+打印 `===== 开始（裁判从这里计时）=====` → 100 Hz 播放。**全程不用按键。**
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `--calib-timeout` | 60 | 标定最多等几秒（规则上限 60） |
+| `--calib-confirm` | 5 | 连续多少帧角点几乎不动才算锁定 |
+| `--delay` | `--auto` 时 3 | 开始前倒计时；裁判从复位掐表就给 0 |
+
+完整操作步骤见 `docs\比赛当天流程.md`。
 
 完整约定见 `docs\视觉-下位机对接.md` 第 8 节。
 
@@ -294,15 +318,15 @@ run.cmd scripts\run_mission.py --mode target --record
 | `camera.exposure` | `-9`，锁定 | 必须锁，否则白纸一进画面阈值就漂 |
 
 ```powershell
-run.cmd scripts\tune_exposure.py              # 过曝先锁曝光，别先调别的
-run.cmd scripts\check_camera.py --max 3       # 换了 USB 口后编号变了，用它重新确认
+.\run.cmd scripts\tune_exposure.py              # 过曝先锁曝光，别先调别的
+.\run.cmd scripts\check_camera.py --max 3       # 换了 USB 口后编号变了，用它重新确认
 ```
 
 **编号漂了怎么办**：拔插 USB 后编号可能变（内置=0、外接=1 是当前状态）。
 跑 `check_camera.py --max 3`，看哪台支持 1920×1080——那就是外接的，然后把编号写进配置：
 
 ```powershell
-run.cmd scripts\config_set.py camera.index 1
+.\run.cmd scripts\config_set.py camera.index 1
 ```
 
 > 打开时如果实际分辨率和配置不符，程序会直接打印
@@ -310,7 +334,50 @@ run.cmd scripts\config_set.py camera.index 1
 
 ---
 
-## 八、目录
+## 八、香橙派上位机（车要动时）
+
+电脑跑通之后，把这套搬到香橙派上，车才能边跑边画。**完整步骤见
+[`docs/香橙派上机清单.md`](docs/香橙派上机清单.md)**，这里只列最容易踩的三个坑：
+
+| 坑 | 现象 | 处理 |
+|---|---|---|
+| **摄像头编号变了** | 打不开摄像头 | Linux 上 USB 相机是 `/dev/video0` → `config_set.py camera.index 0`。填错也会自动扫描并提示 |
+| **曝光值不能照搬** | 画面全黑或死白 | Windows 的 `-9` 是 log2 写法，V4L2 用绝对值，必须 `tune_exposure.py` 重标 |
+| **PyPI 装不了 OpenCV** | `pip install opencv-python` 失败 | aarch64 没有 wheel，`setup_env.sh` 会自动改用 `apt install python3-opencv` |
+
+推送工程（自动排除 200 MB 的 `.venv/.pydeps`）：
+
+```powershell
+.\push_to_pi.cmd -PiAddr 172.21.90.20 -DryRun   # 先只打包看大小
+.\push_to_pi.cmd -PiAddr 172.21.90.20           # 真传，会提示输入派的开机密码
+```
+
+> PowerShell **必须加 `.\`**，否则报 `CommandNotFoundException`。
+> 不想加就把目录加进 PATH，或者用 `cmd /c push_to_pi.cmd ...`。
+
+到派上：
+
+```bash
+./setup_env.sh
+./run.sh scripts/config_set.py camera.index 0
+./run.sh scripts/tune_exposure.py
+./run.sh scripts/run_camera.py --paper
+```
+
+**性能预期**：Orange Pi 4 Pro 是全志 A733 平台（内核 `sun60i`），Ubuntu 22.04 / aarch64。
+**实测 1280×720 MJPG + 黑框检测满 30 fps**（锁定曝光 122），不用降分辨率。
+
+帧率上不去，按这三条查（都是我们实际踩过的）：
+
+| 原因 | 现象 | 处理 |
+|---|---|---|
+| 没设 FOURCC | 协商成 YUYV，720P 只有 10 fps | `config_set.py camera.fourcc MJPG` |
+| `BUFFERSIZE=1` | **正好砍半**到 15 fps | Linux 下程序已自动用 ≥2 |
+| 曝光 > 330（33 ms） | 帧率随时长线性下降 | 曝光别超过 1/30 s |
+
+---
+
+## 九、目录
 
 ```
 vision/
@@ -332,7 +399,7 @@ out/               指标、曲线、样张
 
 ---
 
-## 九、实测指标
+## 十、实测指标
 
 黑框识别（`test_paper.py`，合成靶纸）：
 
@@ -352,7 +419,16 @@ out/               指标、曲线、样张
 | 正弦 A=30 T=1.0 | **3.12 mm** | 幅值 29.69 mm |
 | 画圆 R=80 | **1.53 mm** | R=79.92，闭合 2.08 mm |
 
-实时性：外接相机 1280×720 **30 fps**，黑框检测单帧 **8.5 ms**（p95 9.3 ms），30 fps 预算 33 ms 内余量充足。
+实时性：电脑上外接相机 1280×720 **30 fps**，黑框检测单帧 **8.5 ms**（p95 9.3 ms）。
+
+**香橙派 4 Pro 实测**（Ubuntu 22.04 / aarch64，MJPG，锁定曝光 122）：
+
+| 项 | 数值 |
+|---|---|
+| 采集 | 1280×720 **30.0 fps** |
+| 黑框模式整链 | **30 fps**（287 帧 / 10 s，含检测+叠加） |
+| `test_paper.py` | 4/4，角点误差 2.42~2.44 px（与电脑一致） |
+| `test_mission.py` | 11/11 |
 自检 `selftest.py` **8/8**。
 
 > 以上是**只含算法和链路**的误差。真机还要加激光同轴偏差（≤3 mm）和网格残差，
@@ -360,7 +436,7 @@ out/               指标、曲线、样张
 
 ---
 
-## 十、常见问题
+## 十一、常见问题
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
@@ -373,16 +449,16 @@ out/               指标、曲线、样张
 
 ---
 
-## 十一、备用功能（赛题用不到）
+## 十二、备用功能（赛题用不到）
 
 万一赛题临时改成"追踪彩色目标"，这里还能用：
 
 ```powershell
-run.cmd scripts\tune_color.py                 # 调 RED/GREEN/BLUE/YELLOW 阈值
-run.cmd scripts\run_camera.py                 # 实时跟踪 + 预览
-run.cmd scripts\run_camera.py --color RED     # 只跟指定颜色
-run.cmd scripts\selftest.py                   # 8 项自检
-run.cmd scripts\run_sim.py                    # 纯仿真闭环，出视频和指标
+.\run.cmd scripts\tune_color.py                 # 调 RED/GREEN/BLUE/YELLOW 阈值
+.\run.cmd scripts\run_camera.py                 # 实时跟踪 + 预览
+.\run.cmd scripts\run_camera.py --color RED     # 只跟指定颜色
+.\run.cmd scripts\selftest.py                   # 8 项自检
+.\run.cmd scripts\run_sim.py                    # 纯仿真闭环，出视频和指标
 ```
 
 串口走 `$V` 帧（50 Hz，相对偏差），格式见 `docs\视觉-下位机对接.md` 第 3 节。
@@ -390,7 +466,7 @@ run.cmd scripts\run_sim.py                    # 纯仿真闭环，出视频和�
 
 ---
 
-## 十二、环境
+## 十三、环境
 
 `.venv`（Python 3.14 + opencv 5.1 GUI + numpy + pyserial + pillow）已配好，全部命令用 `run.cmd`。
 重建环境跑 `setup_env.cmd`。VSCode 打开本文件夹后按 F5 选配置即可，
