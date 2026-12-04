@@ -106,6 +106,19 @@ class SerialSink(Sink):
     def __init__(self, port: str, baud: int = 115200, ser=None) -> None:
         self.port, self.baud = port, baud
         self._ser = ser
+        # 干跑（loop:// 等虚拟口）时置 True：没人读的话它内部只有 4 KB 缓冲，
+        # 写满就抛 Full。真串口数据是发出去的，不需要读回来。
+        self.drain = False
+
+    def drain_read(self) -> None:
+        if self._ser is None:
+            return
+        try:
+            n = self._ser.in_waiting
+            if n:
+                self._ser.read(n)
+        except Exception:
+            pass
 
     def open(self) -> bool:
         if self._ser is not None:          # 句柄是外面传进来的，已经开好了
@@ -127,7 +140,9 @@ class SerialSink(Sink):
             self._ser.write(encode_g(seq, mode, yaw, pitch, laser))
             self.sent += 1
         except Exception as exc:
-            self.error = str(exc)
+            # 带上异常类型：pyserial 有些异常（如 Full）str() 是空的，
+            # 只留 str 的话现场只会看到"发送失败："后面什么都没有
+            self.error = "%s: %s" % (type(exc).__name__, exc)
             self.ok = False
 
     def close(self) -> None:

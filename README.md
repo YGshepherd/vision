@@ -285,6 +285,24 @@ $G,1024,2,-1830,450,1,1*64
 .\run.cmd scripts\test_serial.py --port loop:// --loopback  # 没硬件时的干跑
 ```
 
+接上 F407 后，它会每 100 ms 回一帧 `$S`，里面带 `rx_ok` / `last_g_seq`，
+所以"它到底解析成功没有"不用调试器也能看出来：
+
+```powershell
+.\run.cmd scripts\test_serial.py --port COM8
+#   ✓ 一帧不丢：它解析到的最后一帧，正是我最后发出去的那一帧（seq=299）
+```
+
+云台上电后，先手动打一个固定角度验方向和激光，比直接跑整条轨迹安全：
+
+```powershell
+.\run.cmd scripts\jog.py --serial COM8 --yaw 3 --pitch 3       # 点亮，看光斑落哪
+.\run.cmd scripts\jog.py --serial COM8 --yaw 3 --no-laser      # 只验方向
+.\run.cmd scripts\jog.py --serial COM8 --square 4              # 四个角走一圈
+```
+
+正负方向取决于云台装配，**第一次给 2~3° 这种小角度**。
+
 ### 6.1 比赛当天：一条命令跑完（`--auto`）
 
 规则允许**上电后一次性标定 ≤60 s 且不计入测试时间**，所以把找纸放在计时之前做：
