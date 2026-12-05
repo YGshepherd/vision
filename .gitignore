@@ -21,3 +21,8 @@ out/rules.txt
 # 编辑器
 .idea/
 *.swp
+
+# ESP32-S3 固件构建产物（源码在 esp32/，这个目录由 idf.py 生成）
+esp32/build/
+esp32/sdkconfig
+esp32/dependencies.lock
