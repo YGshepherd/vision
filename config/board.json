@@ -182,7 +182,7 @@
     "paper_w_mm": 210.0,
     "paper_h_mm": 297.0,
     "border_mm": 10.0,
-    "dark_thresh": 140,
+    "dark_thresh": 80,
     "close_kernel": 7,
     "min_area_ratio": 0.008,
     "paper_min_brightness": 110.0,

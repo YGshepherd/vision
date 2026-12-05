@@ -242,69 +242,87 @@ def detect_paper(frame: np.ndarray, cfg: PaperCfg) -> Tuple[Optional[PaperCalib]
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     blur = cv2.GaussianBlur(gray, (5, 5), 0)
 
-    _, th = cv2.threshold(blur, cfg.dark_thresh, 255, cv2.THRESH_BINARY_INV)
-    k = max(3, cfg.close_kernel | 1)
-    th = cv2.morphologyEx(th, cv2.MORPH_CLOSE,
-                          cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
-
-    contours, hierarchy = cv2.findContours(th, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
-    if hierarchy is None:
-        info["reason"] = "没找到任何暗区"
-        return None, info
-
     h, w = frame.shape[:2]
     frame_area = float(h * w)
-    best = None          # (score, -area, quad, detail)
+    k = max(3, cfg.close_kernel | 1)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
+
+    # 多阈值：同一个边框在自动曝光下灰度会漂（实测同一张纸从 118 漂到 155），
+    # 固定阈值就会"这一帧检得出、下一帧检不出"。这里从 cfg.dark_thresh 起
+    # 往上多试几档，每个候选**仍然要走完整的筛选**（长宽比 / 内部亮度 / 对比度），
+    # 最后取得分最高的那个——不是简单地把阈值调松。
+    thresholds = sorted({int(cfg.dark_thresh),
+                         int(cfg.dark_thresh) + 30,
+                         int(cfg.dark_thresh) + 55,
+                         int(cfg.dark_thresh) + 75})
+    thresholds = [t for t in thresholds if 0 < t < 255]
+
+    best = None          # (score, -area), quad, detail, area
     rejected = []
+    used_thresh = None
+    found_any_dark = False
 
-    # 遍历每个暗区的**所有**内孔（原来只看第一个子轮廓 hierarchy[0][i][2]，
-    # 一旦胶布和地面阴影连成一片，纸的内框就会是那个大暗区的第 N 个洞，
-    # 永远轮不到，实测就是这么漏检的）。
-    # 这里把孔当作"纸面区域"，再验证孔外一圈是不是黑胶布——即"直接找黑胶布"。
-    holes = []
-    for i in range(len(contours)):
-        ch = hierarchy[0][i][2]
-        while ch >= 0:
-            holes.append(ch)
-            ch = hierarchy[0][ch][0]      # 下一个兄弟 = 同一暗区的下一个洞
+    for thresh in thresholds:
+        _, th = cv2.threshold(blur, thresh, 255, cv2.THRESH_BINARY_INV)
+        th = cv2.morphologyEx(th, cv2.MORPH_CLOSE, kernel)
 
-    for idx in holes:
-        child = contours[idx]
-        area = cv2.contourArea(child)
-        if area < cfg.min_area_ratio * frame_area:
+        contours, hierarchy = cv2.findContours(th, cv2.RETR_CCOMP,
+                                               cv2.CHAIN_APPROX_SIMPLE)
+        if hierarchy is None:
             continue
-        if area > cfg.max_area_ratio * frame_area:
-            continue
-        quad = _quad_from_contour(child, 0.02)
-        if quad is None:
-            continue
-        quad = order_quad(quad)
-        aspect = _quad_aspect(quad)
-        detail = {"area_ratio": round(area / frame_area, 3),
-                  "aspect": round(aspect, 3)}
-        # 长宽比是最便宜的筛子，放在形态学采样之前：候选一多，
-        # 每个都做大核腐蚀会让帧率明显下降。
-        if not _aspect_ok(aspect, cfg):
-            detail["reject"] = "长宽比 %.2f 不像 A4" % aspect
-            rejected.append(detail)
-            continue
-        inside, tape = _band_means(gray, quad, cfg)
-        score = inside - tape
-        detail.update({"inside": round(inside, 1), "tape": round(tape, 1),
-                       "score": round(score, 1)})
-        if inside < cfg.paper_min_brightness or score < cfg.min_contrast:
-            detail["reject"] = "里面不够亮/胶布不够黑（内部 %.0f 胶布 %.0f 差 %.0f）" % (
-                inside, tape, score)
-            rejected.append(detail)
-            continue
-        key = (score, -area)
-        if best is None or key > best[0]:
-            best = (key, quad, detail, area)
+        found_any_dark = True
+
+        # 遍历每个暗区的**所有**内孔（原来只看第一个子轮廓 hierarchy[0][i][2]，
+        # 一旦胶布和地面阴影连成一片，纸的内框就会是那个大暗区的第 N 个洞，
+        # 永远轮不到，实测就是这么漏检的）。
+        # 这里把孔当作"纸面区域"，再验证孔外一圈是不是黑胶布——即"直接找黑胶布"。
+        holes = []
+        for i in range(len(contours)):
+            ch = hierarchy[0][i][2]
+            while ch >= 0:
+                holes.append(ch)
+                ch = hierarchy[0][ch][0]      # 下一个兄弟 = 同一暗区的下一个洞
+
+        for idx in holes:
+            child = contours[idx]
+            area = cv2.contourArea(child)
+            if area < cfg.min_area_ratio * frame_area:
+                continue
+            if area > cfg.max_area_ratio * frame_area:
+                continue
+            quad = _quad_from_contour(child, 0.02)
+            if quad is None:
+                continue
+            quad = order_quad(quad)
+            aspect = _quad_aspect(quad)
+            detail = {"area_ratio": round(area / frame_area, 3),
+                      "aspect": round(aspect, 3), "thresh": thresh}
+            # 长宽比是最便宜的筛子，放在形态学采样之前：候选一多，
+            # 每个都做大核腐蚀会让帧率明显下降。
+            if not _aspect_ok(aspect, cfg):
+                detail["reject"] = "长宽比 %.2f 不像 A4" % aspect
+                rejected.append(detail)
+                continue
+            inside, tape = _band_means(gray, quad, cfg)
+            score = inside - tape
+            detail.update({"inside": round(inside, 1), "tape": round(tape, 1),
+                           "score": round(score, 1)})
+            if inside < cfg.paper_min_brightness or score < cfg.min_contrast:
+                detail["reject"] = "里面不够亮/胶布不够黑（内部 %.0f 胶布 %.0f 差 %.0f）" % (
+                    inside, tape, score)
+                rejected.append(detail)
+                continue
+            key = (score, -area)
+            if best is None or key > best[0]:
+                best = (key, quad, detail, area)
+                used_thresh = thresh
 
     if best is None:
-        info["reason"] = "没找到合格的靶纸（要有黑框 + 里面是亮的白纸）"
+        info["reason"] = ("没找到任何暗区" if not found_any_dark
+                          else "没找到合格的靶纸（要有黑框 + 里面是亮的白纸）")
         info["rejected"] = rejected[:3]
         return None, info
+    info["dark_thresh_used"] = used_thresh
 
     _, quad, detail, area = best
     # 亚像素细化只对选中的那一个做：候选可能有 2~3 个，每个都细化要多花
