@@ -1,4 +1,4 @@
 idf_component_register(
-    SRCS "main.c" "uart_link.c" "track.c"
+    SRCS "main.c"
     INCLUDE_DIRS "."
 )

@@ -1,90 +1,94 @@
-/* ESP32-S3 上位机 —— 第一阶段：只验链路，不接摄像头。
+/* ESP32-S3 串口桥：UART(GPIO17/18) <-> USB CDC（USB-Serial-JTAG 外设）
  *
- * 目的：把「ESP32-S3 → 100 Hz `$G` → F407 云台」这条路先跑通，
- *       顺便把 `$S` / `$K` 上行收下来，确认双向都通。
+ * 为什么需要它：
+ *   DR1 板子的内核没有 ch341 驱动，CH340 的波特率设不进去，
+ *   所以没法用普通 USB-TTL 和 F407 通信。
+ *   但板子内核自带 cdc_acm 驱动，标准 CDC 设备是免驱的。
+ *   ESP32-S3 的 USB-Serial-JTAG 外设正好就是一个标准 CDC-ACM 设备。
  *
- * 跑起来的现象：云台按 左下→右下→右上→左上 走一个 ±5° 的方形，
- *               每个角停 0.25 s 并点亮激光（激光坏了就先看电机）。
+ * 接线：
+ *   F407 USART1 TX  ──> ESP32-S3 GPIO18 (RX)
+ *   F407 USART1 RX  <── ESP32-S3 GPIO17 (TX)
+ *   GND             ──── GND
+ *   ESP32-S3 USB    ──> DR1 板子的 USB 口（中间可以过 Hub）
  *
- * 下一阶段再替换 track_build_square()，换成视觉算出来的真实角度。
+ * 板子上应该看到：
+ *   /dev/ttyACM0   （cdc_acm 驱动，免装、无波特率问题）
+ *
+ * 日志走 UART0（GPIO43/44），不干扰 USB 数据流。
  */
-#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
 
+#include "driver/gpio.h"
+#include "driver/uart.h"
+#include "driver/usb_serial_jtag.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "track.h"
-#include "uart_link.h"
+/* ---- 接线与速率，按实际改 ---- */
+#define BRIDGE_UART      UART_NUM_1
+#define BRIDGE_TX_GPIO   GPIO_NUM_17     /* ESP32-S3 TX -> F407 RX */
+#define BRIDGE_RX_GPIO   GPIO_NUM_18     /* ESP32-S3 RX <- F407 TX */
+#define BRIDGE_BAUD      115200
 
-static const char *TAG = "vision";
+#define BUF_SZ           1024
+#define WAIT_MS          20
 
-/* 第一阶段的参数，按现场改 */
-#define SQUARE_HALF_DEG   5.0f
-#define TRAVEL_S          0.35f
-#define DWELL_S           0.25f
-#define LEAD_IN_S         0.30f
-#define FRAME_MS          10                       /* 100 Hz */
-#define CYCLE_IDLE_MS     3000                     /* 每轮之间歇 3 s */
+static const char *TAG = "bridge";
 
-static track_plan_t s_plan;
-
-static void log_stats(void)
+/* UART -> USB：F407 的 $S / $K 上行，转发给 DR1 */
+static void uart_to_usb_task(void *arg)
 {
-    link_stats_t st;
+    uint8_t buf[BUF_SZ];
+    uint32_t bytes = 0;
+    for (;;) {
+        int n = uart_read_bytes(BRIDGE_UART, buf, sizeof(buf), pdMS_TO_TICKS(WAIT_MS));
+        if (n > 0) {
+            usb_serial_jtag_write_bytes(buf, n, pdMS_TO_TICKS(100));
+            bytes += (uint32_t)n;
+            if ((bytes & 0x3FF) < (uint32_t)n) {      /* 每 1 KB 打一行，别刷屏 */
+                ESP_LOGD(TAG, "u->usb %u B", (unsigned)bytes);
+            }
+        }
+    }
+}
 
-    link_get_stats(&st);
-    ESP_LOGI(TAG, "发 %lu 帧(错 %lu) | 收 %lu 行: $S %lu, $K %lu, 校验错 %lu"
-             " | 下位机实测 yaw %.2f° pitch %.2f° flags 0x%02X",
-             (unsigned long)st.tx_frames, (unsigned long)st.tx_errors,
-             (unsigned long)st.rx_lines, (unsigned long)st.rx_s,
-             (unsigned long)st.rx_k, (unsigned long)st.rx_bad,
-             st.last_yaw_cdeg / 100.0, st.last_pitch_cdeg / 100.0,
-             (unsigned)st.last_flags);
+/* USB -> UART：DR1 的 $G 下行，转发给 F407 */
+static void usb_to_uart_task(void *arg)
+{
+    uint8_t buf[BUF_SZ];
+    for (;;) {
+        int n = usb_serial_jtag_read_bytes(buf, sizeof(buf), pdMS_TO_TICKS(WAIT_MS));
+        if (n > 0) {
+            uart_write_bytes(BRIDGE_UART, (const char *)buf, n);
+        }
+    }
 }
 
 void app_main(void)
 {
-    TickType_t last_wake;
-    int frames;
+    const uart_config_t cfg = {
+        .baud_rate = BRIDGE_BAUD,
+        .data_bits = UART_DATA_8_BITS,
+        .parity    = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
 
-    ESP_LOGI(TAG, "ESP32-S3 上位机 phase1（链路验证，无视觉）");
-    ESP_LOGI(TAG, "方形 ±%.1f°  移动 %.2fs  停留 %.2fs  100 Hz",
-             (double)SQUARE_HALF_DEG, (double)TRAVEL_S, (double)DWELL_S);
+    ESP_ERROR_CHECK(uart_driver_install(BRIDGE_UART, BUF_SZ * 2, 0, 0, NULL, 0));
+    ESP_ERROR_CHECK(uart_param_config(BRIDGE_UART, &cfg));
+    ESP_ERROR_CHECK(uart_set_pin(BRIDGE_UART, BRIDGE_TX_GPIO, BRIDGE_RX_GPIO,
+                                 UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
 
-    link_start();
+    usb_serial_jtag_driver_config_t usb_cfg = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb_cfg));
 
-    frames = track_build_square(&s_plan, SQUARE_HALF_DEG, TRAVEL_S, DWELL_S,
-                                LEAD_IN_S);
-    if (frames <= 0)
-    {
-        ESP_LOGE(TAG, "轨迹编译失败");
-        return;
-    }
-    ESP_LOGI(TAG, "轨迹 %d 帧 = %.2f s", frames,
-             frames / (double)TRACK_RATE_HZ);
+    ESP_LOGI(TAG, "bridge up: UART%d TX=%d RX=%d @%d <-> USB CDC",
+             BRIDGE_UART, BRIDGE_TX_GPIO, BRIDGE_RX_GPIO, BRIDGE_BAUD);
 
-    for (;;)
-    {
-        last_wake = xTaskGetTickCount();
-
-        for (int i = 0; i < frames; i++)
-        {
-            link_send_g((uint16_t)i, 1U, s_plan.frames[i].yaw,
-                        s_plan.frames[i].pitch, s_plan.frames[i].laser);
-            vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(FRAME_MS));
-        }
-
-        /* 收尾：保持最后一个角度但激光灭，别让光斑停在纸上 */
-        for (int i = 0; i < 30; i++)
-        {
-            link_send_g((uint16_t)(frames + i), 1U,
-                        s_plan.frames[frames - 1].yaw,
-                        s_plan.frames[frames - 1].pitch, 0U);
-            vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(FRAME_MS));
-        }
-
-        log_stats();
-        vTaskDelay(pdMS_TO_TICKS(CYCLE_IDLE_MS));
-    }
+    xTaskCreate(uart_to_usb_task, "uart2usb", 4096, NULL, 10, NULL);
+    xTaskCreate(usb_to_uart_task, "usb2uart", 4096, NULL, 10, NULL);
 }

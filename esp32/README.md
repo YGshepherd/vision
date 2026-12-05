@@ -1,104 +1,60 @@
-# ESP32-S3 上位机（视觉）
+# ESP32-S3 串口桥：UART ↔ USB CDC
 
-香橙派烧了之后换的方案：用 ESP32-S3 当上位机，跑视觉 + 发 `$G` 给 F407。
+把这个固件烧到 ESP32-S3 上，它就变成一个**标准的 USB-CDC 串口设备**，用来连接
+DR1 板子和 F407 下位机。
 
-**当前进度：阶段 1 完成** —— 只验链路，不接摄像头。
+## 为什么需要它
 
----
+DR1 板子的内核里**没有 `ch341` 驱动**，普通 USB-TTL（CH340）在上面波特率设不进去，
+读出来全是乱码。但板子内核自带 **`cdc_acm`** 驱动，标准 CDC 类设备是免驱的。
 
-## 现在这个固件干什么
-
-上电后每 8 秒重复一次：
-
-```
-云台走一个 ±5° 的方形：左下 → 右下 → 右上 → 左上
-每个角停 0.25 s 并点亮激光，移动途中激光灭
-```
-
-跑通了说明「ESP32-S3 → 100 Hz `$G` → F407 → 云台」整条路是通的，后面再往里塞视觉。
-
-同时它也在收上行的 `$S`（下位机状态）和 `$K`（按键），每秒打一次日志：
+ESP32-S3 的 USB-Serial-JTAG 外设正好就是一个标准 CDC-ACM 设备，所以让它做桥：
 
 ```
-I (12345) vision: 发 300 帧(错 0) | 收 36 行: $S 36, $K 0, 校验错 0 | 下位机实测 yaw 0.12° pitch -0.03° flags 0x21
+F407 (USART1, 115200) ──UART──> ESP32-S3 ──USB CDC──> Hub ──> DR1
+                                                              /dev/ttyACM0
 ```
-
----
 
 ## 接线
 
-| ESP32-S3 | F407 |
+| F407 | ESP32-S3 |
 |---|---|
-| GPIO17 (TX) | USART RX |
-| GPIO18 (RX) | USART TX |
+| USART1 TX | **GPIO18** (RX) |
+| USART1 RX | **GPIO17** (TX) |
 | GND | GND |
 
-**GND 必须接**，否则收不到任何东西。电平两边都是 3.3 V，直连。
+ESP32-S3 的 **USB 口**（不是 UART 那两个脚）接到 DR1 板子的 USB 口，可以中间过 Hub。
 
-波特率 115200 8N1，引脚在 `main/uart_link.h` 里改。
+> 注意：USB 必须接 ESP32-S3 自己的 USB-C/microUSB 口。板子上另一个标着 UART 的
+> 串口是给烧录/日志用的（UART0，GPIO43/44），不要拿它做数据通道。
 
----
+## 烧录
 
-## 构建
-
-```bat
-cd esp32
-
-build.cmd set-target esp32s3     REM 只有第一次需要
-build.cmd build
+```cmd
+build.cmd -p COMx flash
+build.cmd -p COMx monitor     REM 看日志（走 UART0，115200）
 ```
 
-烧录（板子插上后看是 COM 几）：
+不知道 COM 号就先 `build.cmd -p COMx` 里换成设备管理器里看到的那个。
 
-```bat
-build.cmd -p COM8 flash monitor
+## 在 DR1 上验证
+
+```sh
+ls /dev/ttyACM*                    # 应该出现 /dev/ttyACM0
+python3 -c 'import serial; s=serial.Serial("/dev/ttyACM0",115200,timeout=1); print(s.read(200))'
+# 期望看到 $S,... 帧（F407 每 100 ms 发一帧）
 ```
 
-### 两个坑（已经在 build.cmd 里绕过去了）
+## 设计要点
 
-1. **ESP-IDF 的 `.bat` 是 LF 换行**，CMD 只认 CRLF，直接 `call export.bat` 会报
-   `cannot find the batch label specified`。
-   → `tools/idf_env.py` 用 Python 直接配环境变量再调 `idf.py`。
+- **日志只走 UART0**：`sdkconfig.defaults` 里设了 `CONFIG_ESP_CONSOLE_SECONDARY_NONE=y`，
+  否则日志会混进 USB 数据流，把 `$S` 帧冲坏。
+- **两个转发任务**：`uart2usb`（上行 `$S`/`$K`）和 `usb2uart`（下行 `$G`），
+  各 4 KB 栈，20 ms 轮询、1024 字节缓冲。
+- **不需要 TinyUSB**：这个 IDF 版本自带的 `esp_driver_usb_serial_jtag` 就够了。
 
-2. **xtensa 工具链不认非 ASCII 路径**，工程放中文目录下会报
-   `cannot read spec file '.../\x0a/...'`。
-   → 所以这个工程所在的目录**必须全英文**（当初从 `视觉学习` 改名成 `vision` 就是为这个）。
+## 历史
 
-### 换机器要改的
-
-`build.cmd` 里的 `PY`（IDF 的 venv python）和 `tools/idf_env.py` 顶部的
-`IDF_PATH` / `TOOLS_PATH` / `PYTHON_ENV` 三行。
-
----
-
-## 代码结构
-
-```
-esp32/
-├─ CMakeLists.txt
-├─ sdkconfig.defaults        目标 esp32s3、8 MB flash、1 kHz tick
-├─ build.cmd                 构建入口（见上面两个坑）
-├─ tools/idf_env.py          绕开 export.bat 的启动器
-└─ main/
-   ├─ main.c                 主循环：按 100 Hz 播放轨迹、每秒打日志
-   ├─ track.c/.h             轨迹编译（现在是方形，将来换成视觉算的真实角度）
-   └─ uart_link.c/.h         `$G` 发送 + `$S`/`$K` 接收解析
-```
-
----
-
-## 路线图
-
-| 阶段 | 内容 | 状态 |
-|---|---|---|
-| 1 | 链路：100 Hz `$G`、`$S`/`$K` 收发 | ✅ 完成 |
-| 2 | 摄像头：esp32-camera + PSRAM，出图、曝光锁定 | 待做 |
-| 3 | 视觉：找黑框纸 → 四角 → 单应 → 目标角 | 待做 |
-| 4 | 轨迹：正弦 / 圆 / 四点，替换 `track_build_square()` | 待做 |
-| 5 | 整机联调：键盘选模式、`--auto` 式流程 | 待做 |
-
-阶段 3 是**最大的风险点**：PC 上的 OpenCV 版本角点误差 0.47 px（≈1.1 mm），
-用 C 在 ESP32-S3 上重写能不能保住这个精度，需要先验证。
-
-**验证办法**：把 ESP32 拍到的图存下来，用 PC 上的 Python 版本跑一遍作为基准，
-再用 C 版本跑同一批图对比角点坐标——这样算法调试不用反复烧板子。
+这个工程原来是「ESP32-S3 当视觉上位机」的第一阶段（只发方波轨迹验链路）。
+DR1 板子到货后，视觉算力问题解决了，ESP32-S3 改为专职做串口桥。
+旧的 `track.c` / `uart_link.c` 已删除，需要的话看 git 历史。
