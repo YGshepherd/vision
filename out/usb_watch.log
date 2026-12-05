@@ -1,0 +1,33 @@
+﻿start 13:41:18
+13:41:21  -> OK|USB\VID_1A86&PID_7523\6&DED5244&0&1
+13:41:22  open COM8 = False
+13:41:29  -> ABSENT
+13:41:36  -> OK|USB\VID_1A86&PID_7523\6&DED5244&0&1
+13:41:40  open COM8 = False
+13:41:44  -> ABSENT
+13:41:59  open COM8 = False
+13:42:17  open COM8 = False
+13:42:36  open COM8 = False
+13:42:52  open COM8 = False
+13:43:09  open COM8 = False
+13:43:27  open COM8 = False
+13:43:38  -> OK|USB\VID_1A86&PID_7523\7&18F74E30&0&1
+13:43:45  open COM8 = False
+13:44:01  open COM8 = False
+13:44:18  open COM8 = False
+13:44:35  open COM8 = False
+13:44:51  open COM8 = False
+13:45:06  open COM8 = False
+13:45:23  open COM8 = False
+13:45:40  open COM8 = False
+13:45:56  open COM8 = False
+13:46:11  open COM8 = False
+13:46:27  open COM8 = False
+13:46:43  open COM8 = False
+13:46:59  open COM8 = False
+13:47:16  open COM8 = False
+13:47:33  open COM8 = False
+13:47:40  -> ABSENT
+13:47:50  open COM8 = False
+13:48:03  -> OK|USB\VID_1A86&PID_7523\7&18F74E30&0&1
+end 13:48:04
