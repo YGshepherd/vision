@@ -21,17 +21,60 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from vision import gcode                                    # noqa: E402
+from vision import gcode, protocol                           # noqa: E402
 
 # 同一角度连发这么多次，超过下位机 100 ms 超时它就会停转——所以必须持续发
 DEFAULT_RATE = 100.0
 TAIL_S = 0.25          # 每个点收尾时保持位置但激光灭，确保光斑不在移动中拖线
 PANIC_S = 0.30         # 出事后补发的"激光灭"帧时长
+
+
+class StatusReader(threading.Thread):
+    """后台收 `$S`，把下位机回的**实测编码器角**留着。
+
+    这是判断"电机到底动没动"最直接的证据：指令在变、实测不动，就是电机侧的问题。
+    收发互不干扰，同一个串口上开线程读就行。
+    """
+
+    def __init__(self, ser) -> None:
+        super().__init__(daemon=True)
+        self.ser = ser
+        self.stop = threading.Event()
+        self.last = None            # 最近一条 $S
+        self.count = 0
+        self._buf = b""
+
+    def run(self) -> None:
+        while not self.stop.is_set():
+            try:
+                n = self.ser.in_waiting
+                data = self.ser.read(n if n else 1)
+            except Exception:
+                return
+            if not data:
+                time.sleep(0.01)
+                continue
+            self._buf += data
+            while b"\n" in self._buf:
+                raw, self._buf = self._buf.split(b"\n", 1)
+                text = raw.decode("ascii", "ignore").strip()
+                if text.startswith("$S"):
+                    got = protocol.decode_s(text)
+                    if got is not None:
+                        self.last = got
+                        self.count += 1
+
+    def actual_text(self) -> str:
+        if self.last is None:
+            return "实测 ？(没收到 $S)"
+        return "实测 yaw %+.2f°  pitch %+.2f°" % (self.last["yaw"],
+                                                  self.last["pitch"])
 
 
 def send_for(sink, seq: int, yaw: float, pitch: float, laser: bool,
@@ -96,6 +139,8 @@ def main() -> int:
     ap.add_argument("--sweep-axis", default="pitch", choices=["pitch", "yaw"],
                     help="扫哪个轴，默认 pitch")
     ap.add_argument("--cycles", type=int, default=3, help="--sweep 重复几轮")
+    ap.add_argument("--no-watch", action="store_true",
+                    help="不读回 $S（默认会读，用来显示实测角度）")
     ap.add_argument("--rate", type=float, default=DEFAULT_RATE, help="下发频率 Hz")
     ap.add_argument("--delay", type=float, default=2.0, help="开始前倒计时秒数")
     args = ap.parse_args()
@@ -144,6 +189,11 @@ def main() -> int:
     sink.open()
     sink.drain = "://" in args.serial      # 虚拟口干跑，见 SerialSink.drain
 
+    reader = None
+    if not args.no_watch:
+        reader = StatusReader(ser)
+        reader.start()
+
     print("串口 %s @%d，模式 %s，%.0f Hz"
           % (args.serial, args.baud, "只验方向（激光灭）" if args.no_laser
              else "激光会点亮", args.rate))
@@ -153,6 +203,9 @@ def main() -> int:
           % (args.settle, "保持" if args.no_laser else "点亮",
              args.hold, TAIL_S))
     print("  急停放手边；Ctrl-C 立即关激光。")
+    if reader is not None:
+        print("  每个点结束后会打印下位机回的**实测**角度——指令在变而实测不动，"
+              "就是电机没执行。")
 
     for i in range(int(args.delay)):
         print("  %d…" % (args.delay - i))
@@ -170,12 +223,18 @@ def main() -> int:
             total += n
             late += l
             last = (y, p)
+            if reader is not None:
+                print("   %s（目标 yaw %+.2f° pitch %+.2f°）"
+                      % (reader.actual_text(), y, p))
             if not sink.ok:
                 print("✗ 发送失败：%s" % (sink.error or "串口断开"))
                 break
     except KeyboardInterrupt:
         print("\n中断，关激光…")
     finally:
+        if reader is not None:
+            reader.stop.set()
+            reader.join(timeout=0.3)
         laser_off(sink, seq, last[0], last[1])
         sink.close()
 

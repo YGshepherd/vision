@@ -113,6 +113,9 @@ def report_status(status, sent_count, raw=None):
     print("  last_g_seq %d，flags 0x%02X（%s）"
           % (last["last_g_seq"], last["flags"],
              protocol.describe_s_flags(last["flags"])))
+    print("  实测角     yaw %+.2f°  pitch %+.2f°"
+          "（下位机编码器实测；指令一直在变而这里不动，就是电机没执行）"
+          % (last["yaw"], last["pitch"]))
 
     if not sent_count:
         return None
